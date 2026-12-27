@@ -10,7 +10,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { withContext } from './context.mjs'
-import { prepareLaunch } from '../js/prepare.mjs'
+import { prepareLaunch } from '../dist/typescript/prepare.js'
 
 const username = 'fixture'
 const password = 'a: <"\\#'

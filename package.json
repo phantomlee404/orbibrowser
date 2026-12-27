@@ -11,27 +11,40 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "exports": "./js/index.mjs",
+  "types": "./dist/typescript/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/typescript/index.d.ts",
+      "default": "./dist/typescript/index.js"
+    }
+  },
+  "bin": {
+    "orbi": "./dist/cli/index.js"
+  },
   "files": [
-    "js",
-    "bin",
-    "contract",
+    "dist/typescript/*.js",
+    "dist/typescript/*.d.ts",
+    "dist/cli/index.js",
+    "contract/*.json",
     "docs"
   ],
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
-    "playwright-core": "1.66.1"
+    "@types/node": "22.20.8",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3"
   },
   "optionalDependencies": {
     "mmdb-lib": "3.0.5"
   },
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "orbi": "node ./bin/orbi.mjs"
-  },
-  "bin": {
-    "orbi": "./bin/orbi.mjs"
+    "build": "tsc -p tsconfig.json",
+    "postbuild": "node -e \"require('node:fs').chmodSync('dist/cli/index.js', 0o755)\"",
+    "prepare": "npm run build",
+    "test:types": "tsc -p tests/tsconfig.json",
+    "test": "npm run build && npm run test:types && node --test tests/*.test.mjs",
+    "orbi": "node ./dist/cli/index.js"
   }
 }

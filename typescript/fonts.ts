@@ -7,8 +7,34 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { curl } from './city.mjs'
-import { defaultTargetPlatform, fontPlatform, TARGET_PLATFORMS } from './environment.mjs'
+import { curl } from './city.js'
+import { defaultTargetPlatform, fontPlatform, TARGET_PLATFORMS } from './environment.js'
+import { errorCode } from './errors.js'
+import type { TargetPlatform } from './types.js'
+
+interface FontFace {
+  index: number
+  family: string
+  fullName: string
+  postScriptName: string
+}
+
+interface FontEntry {
+  name: string
+  sizeBytes: number
+  sha256: string
+  faces: FontFace[]
+}
+
+interface FontCatalog {
+  version: number
+  files: FontEntry[]
+}
+
+interface FontOptions {
+  platform?: TargetPlatform
+  root?: string
+}
 
 const run = promisify(execFile)
 const MAX_CATALOG_COMPRESSED = 2 * 1024 * 1024
@@ -41,7 +67,20 @@ export function fontRoot() {
   return root
 }
 
-function isFontFilename(name) {
+function hasKeys(value: unknown, keys: string[]): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).sort().join(',') === keys.join(',')
+}
+
+function validList(value: unknown, max: number): value is unknown[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= max
+}
+
+function validInteger(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
+}
+
+function isFontFilename(name: unknown): name is string {
   if (typeof name !== 'string' || name.length === 0 || Buffer.byteLength(name) > 255 ||
       !/^[A-Za-z0-9][A-Za-z0-9 _.-]*$/.test(name)) return false
   const dot = name.lastIndexOf('.')
@@ -51,46 +90,39 @@ function isFontFilename(name) {
   return !['CON', 'PRN', 'AUX', 'NUL'].includes(stem) && !/^(?:COM|LPT)[1-9]$/.test(stem)
 }
 
-function validName(value) {
+function validName(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= 1024 &&
     value === value.trim() && !/[\x00-\x1f\x7f]/.test(value)
 }
 
-function validateFaces(faces) {
-  if (!Array.isArray(faces) || faces.length === 0 || faces.length > MAX_FACES) throw Error('INVALID_FONT_CATALOG')
-  const indexes = new Set()
+function validateFaces(faces: unknown): asserts faces is FontFace[] {
+  if (!validList(faces, MAX_FACES)) throw Error('INVALID_FONT_CATALOG')
+  const indexes = new Set<number>()
   for (const face of faces) {
-    if (!face || typeof face !== 'object' || Array.isArray(face) ||
-        Object.keys(face).sort().join(',') !== faceKeys.join(',') ||
-        !Number.isSafeInteger(face.index) || face.index < 0 || face.index > 65535 ||
+    if (!hasKeys(face, faceKeys) || !validInteger(face.index, 0, 65535) ||
         indexes.has(face.index) || !validName(face.family) || !validName(face.fullName) ||
         !validName(face.postScriptName)) throw Error('INVALID_FONT_CATALOG')
     indexes.add(face.index)
   }
 }
 
-export function parseCatalog(bytes) {
+export function parseCatalog(bytes: Buffer): FontCatalog {
   if (!Buffer.isBuffer(bytes) || bytes.length < 18 || bytes.length > MAX_CATALOG_COMPRESSED ||
       bytes[0] !== 0x1f || bytes[1] !== 0x8b) throw Error('INVALID_FONT_CATALOG')
   let text
   try { text = gunzipSync(bytes, { maxOutputLength: MAX_CATALOG_JSON }).toString('utf8') }
   catch { throw Error('INVALID_FONT_CATALOG') }
-  let value
+  let value: unknown
   try { value = JSON.parse(text) } catch { throw Error('INVALID_FONT_CATALOG') }
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).sort().join(',') !== catalogKeys.join(',') ||
-      !Number.isSafeInteger(value.version) || value.version <= 0 ||
-      !Array.isArray(value.files) || value.files.length === 0 || value.files.length > MAX_FILES) {
+  if (!hasKeys(value, catalogKeys) || !validInteger(value.version, 1) || !validList(value.files, MAX_FILES)) {
     throw Error('INVALID_FONT_CATALOG')
   }
-  const names = new Set()
+  const names = new Set<string>()
   let total = 0
-  const files = []
+  const files: FontEntry[] = []
   for (const entry of value.files) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-        Object.keys(entry).sort().join(',') !== entryKeys.join(',') ||
-        !isFontFilename(entry.name) || !Number.isSafeInteger(entry.sizeBytes) ||
-        entry.sizeBytes < 12 || entry.sizeBytes > MAX_FILE_SIZE ||
+    if (!hasKeys(entry, entryKeys) || !isFontFilename(entry.name) ||
+        !validInteger(entry.sizeBytes, 12, MAX_FILE_SIZE) ||
         typeof entry.sha256 !== 'string' || !sha256Pattern.test(entry.sha256)) {
       throw Error('INVALID_FONT_CATALOG')
     }
@@ -105,19 +137,24 @@ export function parseCatalog(bytes) {
   return { version: value.version, files }
 }
 
-export async function fileDigest(file) {
+export async function fileDigest(file: string) {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(file)) hash.update(chunk)
   return hash.digest('hex')
 }
 
-async function matchesFile(file, entry) {
-  const info = await lstat(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+function missingFile(error: unknown) {
+  if (errorCode(error) === 'ENOENT') return null
+  throw error
+}
+
+async function matchesFile(file: string, entry: FontEntry) {
+  const info = await lstat(file).catch(missingFile)
   if (!info || !info.isFile() || info.isSymbolicLink() || info.size !== entry.sizeBytes) return false
   return await fileDigest(file) === entry.sha256
 }
 
-async function readLocalCatalog(file) {
+async function readLocalCatalog(file: string) {
   try {
     const info = await lstat(file)
     if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_CATALOG_COMPRESSED) return null
@@ -127,19 +164,19 @@ async function readLocalCatalog(file) {
   }
 }
 
-async function catalogFilesMatch(directory, catalog) {
+async function catalogFilesMatch(directory: string, catalog: FontCatalog) {
   for (const entry of catalog.files) {
     if (!await matchesFile(path.join(directory, entry.name), entry)) return false
   }
   return true
 }
 
-function protocolArgs(local) {
+function protocolArgs(local: boolean) {
   return local ? ['--noproxy', '*', '--proto', '=http'] :
     ['--location', '--max-redirs', '4', '--proto', '=https', '--proto-redir', '=https']
 }
 
-async function download(url, destination, maxBytes, local, timeout) {
+async function download(url: string, destination: string, maxBytes: number, local: boolean, timeout: number) {
   const args = ['-q', '--silent', '--fail', ...protocolArgs(local),
     '--connect-timeout', '15', '--max-time', String(timeout), '--max-filesize', String(maxBytes),
     '--output', destination, '--write-out', '%{http_code}', '--url', url]
@@ -153,7 +190,7 @@ async function download(url, destination, maxBytes, local, timeout) {
   }
 }
 
-async function acquireLock(directory) {
+async function acquireLock(directory: string) {
   const file = path.join(directory, '.sync-lock')
   const owner = randomBytes(16).toString('hex')
   const deadline = performance.now() + 180000
@@ -166,7 +203,7 @@ async function acquireLock(directory) {
         try { if (await readFile(file, 'utf8') === owner) await unlink(file) } catch {}
       }
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error
+      if (errorCode(error) !== 'EEXIST') throw error
       if (performance.now() >= deadline) throw Error('FONT_SYNC_TIMEOUT')
       const info = await lstat(file).catch(() => null)
       if (!info) continue
@@ -177,20 +214,20 @@ async function acquireLock(directory) {
   }
 }
 
-async function ensureDirectory(directory, mode = 0o700) {
+async function ensureDirectory(directory: string, mode = 0o700) {
   await mkdir(directory, { recursive: true, mode })
   const info = await lstat(directory)
   if (!info.isDirectory() || info.isSymbolicLink()) throw Error('INVALID_FONT_ROOT')
 }
 
-async function removeFileIfPresent(file) {
-  const info = await lstat(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+async function removeFileIfPresent(file: string) {
+  const info = await lstat(file).catch(missingFile)
   if (!info) return
   if (!info.isFile() || info.isSymbolicLink()) throw Error('INVALID_FONT_PACK')
   await unlink(file)
 }
 
-export async function syncFonts({ platform = defaultTargetPlatform(), root = fontRoot() } = {}) {
+export async function syncFonts({ platform = defaultTargetPlatform(), root = fontRoot() }: FontOptions = {}) {
   if (!TARGET_PLATFORMS.includes(platform)) throw TypeError('INVALID_TARGET_PLATFORM')
   const folder = fontPlatform(platform)
   if (!path.isAbsolute(root) || root.split(/[\\/]/).includes('..')) throw Error('INVALID_FONT_ROOT')
@@ -211,7 +248,7 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
       fetched = { bytes, catalog: parseCatalog(bytes) }
     } catch (error) {
       await removeFileIfPresent(catalogTemp).catch(() => {})
-      if (error.message === 'INVALID_FONT_CATALOG') throw error
+      if (error instanceof Error && error.message === 'INVALID_FONT_CATALOG') throw error
       const localCatalog = await readLocalCatalog(catalogPath)
       if (localCatalog && await catalogFilesMatch(directory, localCatalog)) {
         return { updated: false, offline: true, version: localCatalog.version, files: localCatalog.files.length, downloaded: 0 }
@@ -240,7 +277,7 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
     }
     for (const item of pending) {
       await removeFileIfPresent(item.old)
-      const exists = await lstat(item.target).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+      const exists = await lstat(item.target).catch(missingFile)
       if (exists) {
         if (!exists.isFile() || exists.isSymbolicLink()) throw Error('INVALID_FONT_PACK')
         await rename(item.target, item.old)

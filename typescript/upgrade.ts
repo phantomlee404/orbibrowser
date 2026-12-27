@@ -2,32 +2,34 @@ import { lstat, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   isKernelMajor, isKernelVersion, kernelMajor, parseKernelVersion, readEnvironment,
-  TARGET_PLATFORMS, writeEnvironment
-} from './environment.mjs'
-import { installRelease, selectRelease } from './kernel.mjs'
-import { profilePath } from './profile.mjs'
+  writeEnvironment
+} from './environment.js'
+import { errorCode } from './errors.js'
+import { installRelease, selectRelease } from './kernel.js'
+import { isReleaseChannel } from './releases.js'
+import { profilePath } from './profile.js'
 
-async function sessionPid(directory) {
+async function sessionPid(directory: string): Promise<number | null> {
   try {
     const file = path.join(directory, '.orbi-session')
     const info = await lstat(file)
     if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) return null
-    const record = JSON.parse(await readFile(file, 'utf8'))
-    return Number.isSafeInteger(record.pid) && record.pid > 0 ? record.pid : null
+    const { pid }: { pid?: unknown } = JSON.parse(await readFile(file, 'utf8'))
+    return typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 ? pid : null
   } catch {
     return null
   }
 }
 
-function processAlive(pid) {
+function processAlive(pid: number) {
   try { process.kill(pid, 0); return true }
-  catch (error) { return error.code === 'EPERM' }
+  catch (error) { return errorCode(error) === 'EPERM' }
 }
 
-export async function environmentInfo(name) {
+export async function environmentInfo(name: unknown) {
   if (typeof name !== 'string') throw TypeError('INVALID_PROFILE_NAME')
   const directory = await profilePath(name, false).catch(error => {
-    if (error.code === 'ENOENT') throw Error('PROFILE_NOT_FOUND')
+    if (errorCode(error) === 'ENOENT') throw Error('PROFILE_NOT_FOUND')
     throw error
   })
   const metadata = await readEnvironment(directory)
@@ -35,11 +37,13 @@ export async function environmentInfo(name) {
   return { profile: name.normalize('NFC'), directory, ...metadata }
 }
 
-export async function upgradeEnvironment({ profile, kernel, releaseChannel = 'stable' } = {}) {
+export async function upgradeEnvironment({
+  profile, kernel, releaseChannel = 'stable'
+}: { profile?: string; kernel?: string; releaseChannel?: string } = {}) {
   if (typeof kernel !== 'string' || !(isKernelMajor(kernel) || isKernelVersion(kernel))) {
     throw TypeError('INVALID_KERNEL_VERSION')
   }
-  if (!['stable', 'preview'].includes(releaseChannel)) throw Error('INVALID_RELEASE_CHANNEL')
+  if (!isReleaseChannel(releaseChannel)) throw Error('INVALID_RELEASE_CHANNEL')
   const info = await environmentInfo(profile)
   const current = parseKernelVersion(info.kernelVersion)
   const targetMajor = isKernelMajor(kernel) ? kernel : kernelMajor(kernel)

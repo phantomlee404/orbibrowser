@@ -1,17 +1,19 @@
 import {
   defaultTargetPlatform, identityTargetPlatform, isKernelMajor, isKernelVersion, kernelMajor,
   kernelMismatch, legacyKernelVersion, readEnvironment, TARGET_PLATFORMS, writeEnvironment
-} from './environment.mjs'
-import { executable } from './kernel.mjs'
-import { syncFonts } from './fonts.mjs'
-import { compareVersions, selectRelease } from './releases.mjs'
+} from './environment.js'
+import type { PreparedLaunch } from './internal.js'
+import type { ReleaseChannel } from './types.js'
+import { executable } from './kernel.js'
+import { syncFonts } from './fonts.js'
+import { compareVersions, selectRelease } from './releases.js'
 
-async function requestedKernelVersion(selection, releaseChannel) {
+async function requestedKernelVersion(selection: string, releaseChannel: ReleaseChannel) {
   try { return (await selectRelease({ browserVersion: selection, releaseChannel })).version }
   catch { return selection }
 }
 
-export async function prepareRuntime(prepared, resolve = executable) {
+export async function prepareRuntime(prepared: PreparedLaunch, resolve = executable) {
   const directory = prepared.directory
   const metadata = directory ? await readEnvironment(directory) : null
   const requestedPlatform = prepared.request.stableOptions.platform
@@ -21,12 +23,11 @@ export async function prepareRuntime(prepared, resolve = executable) {
     }
   }
   let targetPlatform = metadata?.targetPlatform ?? requestedPlatform
-  if (!targetPlatform && directory) targetPlatform = await identityTargetPlatform(directory)
+  if (!targetPlatform && directory) targetPlatform = await identityTargetPlatform(directory) ?? undefined
   if (!targetPlatform) targetPlatform = defaultTargetPlatform()
   if (!TARGET_PLATFORMS.includes(targetPlatform)) throw TypeError('INVALID_TARGET_PLATFORM')
   const legacy = !metadata && directory ? await legacyKernelVersion(directory) : undefined
   if (legacy === null) throw Error('ENVIRONMENT_METADATA_MISSING')
-  const environmentRecord = metadata ?? (legacy ? { inferred: true } : null)
   const environmentMajor = metadata ? kernelMajor(metadata.kernelVersion) : legacy ? legacy.major : null
   const environmentDisplay = metadata ? metadata.kernelVersion : legacy ? legacy.version : null
 
@@ -35,7 +36,7 @@ export async function prepareRuntime(prepared, resolve = executable) {
   const channel = selection.releaseChannel ?? 'stable'
 
   const local = process.env.ORBI_EXECUTABLE_PATH !== undefined
-  if (environmentRecord && requested !== undefined) {
+  if (environmentDisplay && requested !== undefined) {
     if (!isKernelVersion(requested) && !isKernelMajor(requested)) throw TypeError('INVALID_KERNEL_VERSION')
     const requestedMajor = isKernelMajor(requested) ? requested : kernelMajor(requested)
     if (requestedMajor !== environmentMajor) {
@@ -44,9 +45,9 @@ export async function prepareRuntime(prepared, resolve = executable) {
     }
   }
   if (local) {
-    prepared.executable = await resolve(selection)
+    const ready = Object.assign(prepared, { executable: await resolve(selection) })
     await syncFonts({ platform: targetPlatform })
-    return prepared
+    return ready
   }
   const item = await selectRelease({
     browserVersion: requested ?? environmentMajor ?? undefined, releaseChannel: channel
@@ -55,7 +56,7 @@ export async function prepareRuntime(prepared, resolve = executable) {
     throw kernelMismatch(metadata.kernelVersion, item.version, prepared.profile)
   }
   // Do not advance profile metadata until the selected bundle has been verified.
-  prepared.executable = await resolve(selection, item)
+  const ready = Object.assign(prepared, { executable: await resolve(selection, item) })
   prepared.kernel = { browserVersion: item.version, releaseChannel: channel }
   if (directory) {
     const next = { targetPlatform, kernelVersion: item.version }
@@ -65,5 +66,5 @@ export async function prepareRuntime(prepared, resolve = executable) {
     }
   }
   await syncFonts({ platform: targetPlatform })
-  return prepared
+  return ready
 }

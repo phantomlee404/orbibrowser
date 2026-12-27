@@ -2,7 +2,7 @@
 
 ## Example: read the title of a real page
 
-All three [README examples](../README.md#print-a-page-title) were run with OrbiBrowser 159.0.8154.112.1 on macOS arm64 using a local development executable and a prepared font cache. Each opened `https://example.com`, printed `Example Domain` and exited successfully. Python and JavaScript used Playwright; Go used Rod. The check did not use a production API key or a public kernel download.
+All three [README examples](../README.md#print-a-page-title) were run with OrbiBrowser 159.0.8154.112.1 on macOS arm64 using a local development executable and a prepared font cache. Each opened `https://example.com`, printed `Example Domain` and exited successfully. Python and Node.js used Playwright; Go used Rod. The Node.js example ran both as JavaScript and as compiled TypeScript against the packed npm archive. The check did not use a production API key or a public kernel download.
 
 ## Installation coverage
 
@@ -24,10 +24,12 @@ Run from the checkout with a supported Python interpreter, Node.js and Go. Use a
 
 ```sh
 python -m pip install ".[test,geoip]"
-npm install
-node --test tests/*.test.mjs
+npm ci
+npm test
 python -B -m unittest discover -s tests -p 'test_*.py'
 (cd go && go test ./... && go vet ./...)
 ```
+
+`npm test` builds the SDK and CLI, type-checks the public API against the generated declarations and shared option keys, then runs the JavaScript tests against the compiled package. `npm pack --dry-run` shows what would ship.
 
 Set `PYTHON` if the Node tests should use an interpreter other than `python3`. Browser-dependent tests are skipped unless you configure a compatible local executable. For integration runs, use separate test profiles and caches. A skipped test is not a passing browser check.

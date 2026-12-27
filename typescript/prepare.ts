@@ -2,12 +2,14 @@ import { execFile } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isIP } from 'node:net'
-import { cityReader, curl } from './city.mjs'
-import { normalizeOptions } from './options.mjs'
-import { licenseOptions } from './license.mjs'
+import type { Observation, PreparedLaunch } from './internal.js'
+import type { RuntimeOptions } from './types.js'
+import { cityReader, curl, type CityRecord } from './city.js'
+import { normalizeOptions } from './options.js'
+import { licenseOptions } from './license.js'
 
 // This also restricts what can enter the curl configuration on stdin.
-function fixedProxy(server) {
+function fixedProxy(server: unknown): server is string {
   if (typeof server !== 'string' || !server || server.length > 512) return false
   const match = /^(?:https?|socks5):\/\/(\[[a-f0-9:.]+\]|[a-z0-9.-]+)(?::([0-9]+))?\/?$/i.exec(server)
   if (!match || match[0] !== server) return false
@@ -20,18 +22,22 @@ function fixedProxy(server) {
     label.length > 0 && label.length <= 63 && !label.startsWith('-') && !label.endsWith('-'))
 }
 
-export function probeAddress(proxy) {
+export function probeAddress(proxy: string) {
   const [protocol, authority] = proxy.replace(/\/$/, '').split('://')
   const scheme = protocol.toLowerCase()
-  const defaults = { http: 80, https: 443, socks5: 1080 }
+  const defaults: Record<string, number> = { http: 80, https: 443, socks5: 1080 }
   const port = /:\d+$/.test(authority) ? '' : `:${defaults[scheme]}`
   return `${scheme === 'socks5' ? 'socks5h' : scheme}://${authority}${port}`
 }
 
-function proxyConfig(runtime) {
+function validCredential(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[^\x20-\x7e]/.test(value)
+}
+
+function proxyConfig(runtime: RuntimeOptions) {
   const proxy = typeof runtime.proxy === 'object' ? { ...runtime.proxy } : runtime.proxy
   const server = typeof proxy === 'string' ? proxy : proxy?.server
-  if (!fixedProxy(server)) throw TypeError('expected a fixed HTTP, HTTPS or SOCKS5 proxy')
+  if (!proxy || !fixedProxy(server)) throw TypeError('expected a fixed HTTP, HTTPS or SOCKS5 proxy')
   const config = `proxy = "${probeAddress(server)}"`
   if (typeof proxy === 'string' || Object.keys(proxy).length === 1) {
     runtime.proxy = server
@@ -39,8 +45,7 @@ function proxyConfig(runtime) {
   }
   const { username, password } = proxy
   if (Object.keys(proxy).length !== 3 || !Object.hasOwn(proxy, 'username') || !Object.hasOwn(proxy, 'password') ||
-      /^socks5:/i.test(server) || ![username, password].every(s => typeof s === 'string' &&
-        s.length > 0 && s.length <= 256 && !/[^\x20-\x7e]/.test(s)) || username.includes(':')) {
+      /^socks5:/i.test(server) || !validCredential(username) || !validCredential(password) || username.includes(':')) {
     throw TypeError('INVALID_PROXY')
   }
   runtime.proxy = { server, username, password }
@@ -48,8 +53,8 @@ function proxyConfig(runtime) {
   return `${config}\nproxy-basic\nproxy-user = ${JSON.stringify(`${username}:${password}`)}`
 }
 
-function probe(config) {
-  return new Promise((resolve, reject) => {
+function probe(config: string) {
+  return new Promise<string>((resolve, reject) => {
     const fail = () => reject(Error('PROXY_EXIT_UNAVAILABLE'))
     const child = execFile(curl, ['-q', '--silent', '--fail', '--proto', '=https',
       '--max-time', '8', '--max-filesize', '4096', '--noproxy', '', '--config', '-',
@@ -63,17 +68,18 @@ function probe(config) {
   })
 }
 
-export function cityFields(record) {
+export function cityFields(record: CityRecord | null) {
   const countryCode = record?.country?.iso_code
-  if (typeof countryCode !== 'string' || !/^[A-Z]{2}$/.test(countryCode)) throw Error()
-  const data = { countryCode }
+  if (!record || typeof countryCode !== 'string' || !/^[A-Z]{2}$/.test(countryCode)) throw Error()
+  const data: Observation = { countryCode }
   const { time_zone, latitude, longitude, accuracy_radius } = record.location ?? {}
   if (time_zone !== undefined) {
     if (typeof time_zone !== 'string' || !time_zone) throw Error()
     data.timezone = time_zone
   }
   if ([latitude, longitude, accuracy_radius].some(n => n !== undefined)) {
-    if (![latitude, longitude, accuracy_radius].every(Number.isFinite) ||
+    if (latitude === undefined || longitude === undefined || accuracy_radius === undefined ||
+        ![latitude, longitude, accuracy_radius].every(Number.isFinite) ||
         Math.abs(latitude) > 90 || Math.abs(longitude) > 180 ||
         accuracy_radius < 0 || accuracy_radius > 40075) throw Error()
     data.position = { latitude, longitude, accuracy: accuracy_radius * 1000 }
@@ -81,8 +87,8 @@ export function cityFields(record) {
   return data
 }
 
-async function extensionArgs(paths = []) {
-  const result = []
+async function extensionArgs(paths: readonly string[] = []) {
+  const result: string[] = []
   for (const value of paths) {
     if (!path.isAbsolute(value) || value.includes(',') ||
         !(await stat(path.join(value, 'manifest.json')).catch(() => null))?.isFile()) {
@@ -95,7 +101,7 @@ async function extensionArgs(paths = []) {
   return result.length ? ['--load-extension=' + result.join(',')] : []
 }
 
-function validateTabs(urls) {
+function validateTabs(urls: readonly string[]) {
   if (urls.length > 16) throw TypeError('INVALID_STARTUP_URLS')
   for (const url of urls) {
     if (url === 'about:blank') continue
@@ -106,8 +112,8 @@ function validateTabs(urls) {
 }
 
 // Keep CDP, security, proxy, storage and identity switches under kernel control.
-function windowArgs(args = []) {
-  const seen = new Set()
+function windowArgs(args: readonly string[] = []) {
+  const seen = new Set<string>()
   for (const arg of args) {
     const name = arg.split('=')[0]
     const pair = /^--window-(size|position)=(-?\d{1,5}),(-?\d{1,5})$/.exec(arg)
@@ -120,7 +126,7 @@ function windowArgs(args = []) {
 }
 
 // Only the kernel knows the complete UA for a saved profile.
-function validateUserAgent(value) {
+function validateUserAgent(value?: string) {
   if (value === undefined) return
   if (value.length > 256 || /[^\x20-\x7e]/.test(value)) throw TypeError('INVALID_USER_AGENT')
   if (value.startsWith('Mozilla/5.0 (')) {
@@ -133,7 +139,7 @@ function validateUserAgent(value) {
   }
 }
 
-export async function prepareLaunch(options = {}) {
+export async function prepareLaunch(options: unknown = {}): Promise<PreparedLaunch> {
   const { request, sdk } = normalizeOptions(options)
   const { runtime, stableOptions } = request
   const { headless = true, geoip } = runtime
@@ -151,7 +157,7 @@ export async function prepareLaunch(options = {}) {
   delete runtime.headless
   const proxy = runtime.proxy || geoip ? proxyConfig(runtime) : undefined
   const authorize = await licenseOptions(licenseKey ?? process.env.ORBI_LICENSE_KEY, licenseRoute, proxy)
-  const observation = {}
+  const observation: Observation = {}
   if (proxy && (geoip || (stableOptions.webrtc ?? 'custom') === 'custom')) {
     const db = geoip && await cityReader()
     observation.exitIp = await probe(proxy)

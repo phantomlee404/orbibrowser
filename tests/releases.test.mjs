@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { host, hostTag } from '../js/host.mjs'
-import { selectRelease } from '../js/releases.mjs'
+import { host, hostTag } from '../dist/typescript/host.js'
+import { selectRelease } from '../dist/typescript/releases.js'
 
 const base = 'https://download.orbibrowser.com/kernels'
 const labels = {

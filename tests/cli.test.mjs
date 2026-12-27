@@ -9,15 +9,15 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { readEnvironment, writeEnvironment } from '../js/environment.mjs'
-import { installKernel } from '../js/kernel.mjs'
-import { host } from '../js/host.mjs'
-import { profilePath } from '../js/profile.mjs'
+import { readEnvironment, writeEnvironment } from '../dist/typescript/environment.js'
+import { installKernel } from '../dist/typescript/kernel.js'
+import { host } from '../dist/typescript/host.js'
+import { profilePath } from '../dist/typescript/profile.js'
 
 const run = promisify(execFile)
 const python = (code, ...args) => run(process.env.PYTHON ?? 'python3', ['-B', '-c', code, ...args])
 const digest = data => createHash('sha256').update(data).digest('hex')
-const cli = (args, env) => run(process.execPath, [fileURLToPath(new URL('../bin/orbi.mjs', import.meta.url)), ...args],
+const cli = (args, env) => run(process.execPath, [fileURLToPath(new URL('../dist/cli/index.js', import.meta.url)), ...args],
   { env: { ...process.env, ...env } })
 
 test('CLI privacy: reject unexpected flags and omit filesystem paths from errors', async t => {

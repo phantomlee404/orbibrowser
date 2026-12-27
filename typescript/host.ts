@@ -7,9 +7,15 @@ export const bundleLabels = Object.freeze({
   'linux-arm64': 'linux-arm64'
 })
 
-export function hostTag(platform, arch) {
+export type Host = keyof typeof bundleLabels
+
+export function isHost(value: unknown): value is Host {
+  return typeof value === 'string' && Object.hasOwn(bundleLabels, value)
+}
+
+export function hostTag(platform: string, arch: string): Host | null {
   const tag = `${platform}-${arch}`
-  return Object.hasOwn(bundleLabels, tag) ? tag : null
+  return isHost(tag) ? tag : null
 }
 
 export const host = hostTag(process.platform, process.arch)

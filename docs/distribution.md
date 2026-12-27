@@ -23,14 +23,14 @@ The SDK reads `https://download.orbibrowser.com/kernels/releases-v1.json`, filte
 Standalone installation returns the verified executable path. It does not launch the browser, request a license, or modify profile metadata. For the latest release, omit the selector in these examples:
 
 - Python: `from orbibrowser import install_kernel`, then `install_kernel(browser_version="159")` or `install_kernel()`.
-- JavaScript: `import { installKernel } from 'orbibrowser'`, then `await installKernel({ browserVersion: '159' })` or `await installKernel()`.
+- TypeScript / JavaScript: `import { installKernel } from 'orbibrowser'`, then `await installKernel({ browserVersion: '159' })` or `await installKernel()`.
 - Go: `exe, err := orbibrowser.InstallKernel(orbibrowser.KernelOptions{BrowserVersion: "159"})` or `exe, err := orbibrowser.InstallKernel()`.
 
 Use `release_channel="preview"`, `releaseChannel: 'preview'` or `ReleaseChannel: "preview"` to opt into the separate preview channel. For local development, an absolute `ORBI_EXECUTABLE_PATH` skips managed selection at launch; don't combine it with a version or channel.
 
 ## Downloads and cache
 
-The SDK checks the ZIP size and SHA-256, extracts to a temporary directory and verifies the main executable's path, permissions and SHA-256 before publishing the directory atomically. Linux requires `/usr/bin/curl` for JavaScript and Python and `/usr/bin/unzip` for JavaScript. Mac extraction uses `ditto` to preserve app framework links. All three SDKs recheck the main executable on reuse.
+The SDK checks the ZIP size and SHA-256, extracts to a temporary directory and verifies the main executable's path, permissions and SHA-256 before publishing the directory atomically. Linux requires `/usr/bin/curl` for Node.js and Python and `/usr/bin/unzip` for Node.js. Mac extraction uses `ditto` to preserve app framework links. All three SDKs recheck the main executable on reuse.
 
 Cache location: `kernels/` under `ORBI_CACHE_ROOT`, or under `~/Library/Caches/OrbiBrowser` on macOS, `%LOCALAPPDATA%\OrbiBrowser\Cache` on Windows, or `$XDG_CACHE_HOME/OrbiBrowser` (default `~/.cache/OrbiBrowser`) on Linux. Installers normally retain the newest two patches per major plus the build being installed. Concurrent installs of one bundle share a lock. Downloads time out after 600 seconds. An abandoned lock can be reclaimed after 15 minutes.
 
@@ -44,7 +44,7 @@ Each launch fetches the latest catalog. Unchanged files are reused; missing or c
 
 ## `orbi` CLI and upgrades
 
-From the checkout root, `npm install -g .` installs the `orbi` command alongside the `orbibrowser` library. It shares the JavaScript core but is a separate executable entry point; it does not initialize Playwright.
+From the checkout root, run `npm ci` to build the package, then `npm install -g .` to install the `orbi` command. The CLI and Node.js SDK share a TypeScript implementation, but the CLI has a separate executable entry point and does not initialize Playwright.
 
 ```sh
 orbi install                   # Latest native stable release
