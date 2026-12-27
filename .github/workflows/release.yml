@@ -1,0 +1,167 @@
+name: SDK release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Rehearsal only (vMAJOR.MINOR.PATCH); never publishes'
+        required: true
+        default: v0.1.0
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.stage.outputs.commit }}
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Validate release source and stage packages
+        id: stage
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$(git rev-parse HEAD)" ]]
+            if git show-ref --verify --quiet "refs/tags/go/$TAG"; then
+              [[ "$(git rev-parse "refs/tags/go/$TAG^{commit}")" == "$(git rev-parse HEAD)" ]]
+            fi
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          python tools/stage_sdk_release.py "$TAG" "$RUNNER_TEMP/sdk"
+      - name: Build and check the exact archives
+        run: |
+          mkdir -p packages/{npm,pypi}
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          cd "$RUNNER_TEMP/sdk"
+          python -m pip install build twine
+          python -m build --outdir "$GITHUB_WORKSPACE/packages/pypi"
+          python -m twine check --strict "$GITHUB_WORKSPACE"/packages/pypi/*
+          npm ci --ignore-scripts --no-audit
+          npm run build
+          npm run test:types
+          npm pack --ignore-scripts --pack-destination "$GITHUB_WORKSPACE/packages/npm"
+          cd "$GITHUB_WORKSPACE/packages"
+          test -f "npm/orbibrowser-${TAG#v}.tgz"
+          test -f "pypi/orbibrowser-${TAG#v}.tar.gz"
+          test -f "pypi/orbibrowser-${TAG#v}-py3-none-any.whl"
+          sha256sum npm/* pypi/* > SHA256SUMS
+          cd "$(mktemp -d)"
+          python -m pip install "$GITHUB_WORKSPACE"/packages/pypi/*.whl
+          python -I -c 'from orbibrowser import launch, connect, install_kernel'
+          npm init -y >/dev/null
+          npm install --offline --ignore-scripts --omit=optional --no-audit "$GITHUB_WORKSPACE"/packages/npm/*.tgz
+          node --input-type=module -e "import { launch, connect, installKernel } from 'orbibrowser'"
+          ./node_modules/.bin/orbi --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-packages
+          path: packages/
+          if-no-files-found: error
+          retention-days: 14
+
+  npm:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'phantomlee404/orbibrowser'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-packages
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Publish npm archive with OIDC or verify an identical initial upload
+        run: |
+          sha256sum --check SHA256SUMS
+          file="npm/orbibrowser-${GITHUB_REF_NAME#v}.tgz"
+          url="https://registry.npmjs.org/orbibrowser/${GITHUB_REF_NAME#v}"
+          status=$(curl -sS --retry 3 -o "$RUNNER_TEMP/metadata.json" -w '%{http_code}' "$url")
+          case "$status" in
+            404) npm publish "$file" --access public --provenance --ignore-scripts ;;
+            200) test "$(jq -r .dist.integrity "$RUNNER_TEMP/metadata.json")" = "sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)" ;;
+            *) echo "Unexpected npm registry status: $status" >&2; exit 1 ;;
+          esac
+
+  pypi:
+    needs: npm
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-packages
+      - run: sha256sum --check SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi/
+
+  github:
+    needs: [build, pypi]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: github-release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-packages
+      - name: Tag the Go submodule and publish a GitHub Release
+        run: |
+          sha256sum --check SHA256SUMS
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/commits/$GITHUB_REF_NAME" --jq .sha)" = "$COMMIT"
+          go_tag="go/$GITHUB_REF_NAME"
+          if ! gh api "$api/git/ref/tags/$go_tag" --silent; then
+            gh api "$api/git/refs" -f ref="refs/tags/$go_tag" -f sha="$COMMIT" --silent
+          fi
+          test "$(gh api "$api/commits/$go_tag" --jq .sha)" = "$COMMIT"
+          # GitHub Release assets are flat; keep the downloadable checksum file usable there.
+          sed -E 's@  (npm/|pypi/)@  @' SHA256SUMS > flat-sums
+          mv flat-sums SHA256SUMS
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+              --title "OrbiBrowser SDKs $GITHUB_REF_NAME" npm/*.tgz pypi/* SHA256SUMS
+          fi

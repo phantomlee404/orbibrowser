@@ -1,0 +1,73 @@
+name: SDK checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+
+      - name: Install Python SDK and check embedded manifests
+        run: |
+          python -m pip install ".[test,geoip]"
+          cmp contract/releases-v1.json go/releases-v1.json
+          python -I - <<'PY'
+          from importlib.resources import files
+          from pathlib import Path
+          from unittest.mock import patch
+          from orbibrowser import _kernel
+
+          for name in ("options-v1.json", "releases-v1.json"):
+              if files("orbibrowser").joinpath(name).read_bytes() != Path("contract", name).read_bytes():
+                  raise SystemExit(f"Packaged contract differs: {name}")
+          # Apply the SDK's public URL and release checks without contacting the CDN.
+          with patch.object(_kernel, "_fetch_manifest", return_value=_kernel._bundled_manifest()):
+              _kernel._releases()
+          PY
+      - name: Test Python and release tooling
+        run: python -B -m unittest discover -s tests -p 'test_*.py'
+
+      - name: Build TypeScript and test declarations, JavaScript and CLI
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm test
+      - name: Smoke-test the npm archive outside the checkout
+        run: |
+          consumer=$(mktemp -d)
+          npm pack --ignore-scripts --pack-destination "$consumer"
+          cd "$consumer"
+          npm init -y >/dev/null
+          npm install --offline --ignore-scripts --omit=optional --no-audit ./orbibrowser-*.tgz
+          node --input-type=module -e "import { launch, connect, installKernel } from 'orbibrowser'"
+          ./node_modules/.bin/orbi --help
+          ./node_modules/.bin/orbi list
+
+      - name: Test and vet Go
+        working-directory: go
+        run: |
+          go mod download
+          go mod verify
+          go test -mod=readonly ./...
+          go vet -mod=readonly ./...

@@ -1,6 +1,6 @@
 # Contributing to OrbiBrowser
 
-See [verification](docs/verification.md) to set up the SDKs and run local checks. Keep changes scoped and include tests for public behavior.
+See [verification](docs/verification.md) to set up the SDKs and run local checks. For tag-based publishing and a dry run, see [Releasing the SDKs](docs/releasing.md). Keep changes scoped and include tests for public behavior.
 
 | Path | Responsibility |
 | --- | --- |
