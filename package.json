@@ -1,0 +1,37 @@
+{
+  "name": "orbibrowser",
+  "version": "0.1.0-dev.0",
+  "description": "Launch OrbiBrowser, manage local profiles and connect any CDP client.",
+  "homepage": "https://orbibrowser.com/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/phantomlee404/orbibrowser.git"
+  },
+  "bugs": "https://github.com/phantomlee404/orbibrowser/issues",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": "./js/index.mjs",
+  "files": [
+    "js",
+    "bin",
+    "contract",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "optionalDependencies": {
+    "mmdb-lib": "3.0.5"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "orbi": "node ./bin/orbi.mjs"
+  },
+  "bin": {
+    "orbi": "./bin/orbi.mjs"
+  }
+}

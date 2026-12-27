@@ -1,0 +1,79 @@
+# Browser builds, fonts and CLI
+
+The SDK checkout does not contain Chromium, font packs or a license. If you have an unpacked build, set `ORBI_EXECUTABLE_PATH` to the **executable**, not a ZIP or app directory. On macOS the executable is inside `OrbiBrowser.app/Contents/MacOS/OrbiBrowser`. Set the API key and service origin separately as described in [the quickstart](../README.md). An explicit executable skips kernel selection but not license or font checks.
+
+The CLI and all three SDKs match the operating system and CPU architecture **of the running SDK process**. A profile's target platform only affects the browsing environment, not the download. For example, an arm64 runtime on macOS downloads `mac-arm64` even for a Windows profile. A translated x64 runtime on the same machine downloads `mac-x64`.
+
+| Native host | ZIP under `kernels/<five-part-version>/` |
+| --- | --- |
+| `darwin-arm64` | `OrbiBrowser-mac-arm64.zip` |
+| `darwin-x64` | `OrbiBrowser-mac-x64.zip` |
+| `win32-x64` | `OrbiBrowser-win-x64.zip` |
+| `linux-x64` | `OrbiBrowser-linux-x64.zip` |
+| `linux-arm64` | `OrbiBrowser-linux-arm64.zip` |
+
+The SDK reads `https://download.orbibrowser.com/kernels/releases-v1.json`, filters by native host and channel (default `stable`), then compares all five version components numerically, regardless of manifest order.
+
+| Selector | Result |
+| --- | --- |
+| Omitted | Highest available major and newest patch for that host and channel. An existing profile stays on its recorded major. |
+| `"159"` | Newest available 159 build, e.g. revision 10 beats revision 9. |
+| `"159.0.8154.112.1"` | Exactly this build. No substitution if absent. |
+
+Standalone installation returns the verified executable path. It does not launch the browser, request a license, or modify profile metadata. For the latest release, omit the selector in these examples:
+
+- Python: `from orbibrowser import install_kernel`, then `install_kernel(browser_version="159")` or `install_kernel()`.
+- JavaScript: `import { installKernel } from 'orbibrowser'`, then `await installKernel({ browserVersion: '159' })` or `await installKernel()`.
+- Go: `exe, err := orbibrowser.InstallKernel(orbibrowser.KernelOptions{BrowserVersion: "159"})` or `exe, err := orbibrowser.InstallKernel()`.
+
+Use `release_channel="preview"`, `releaseChannel: 'preview'` or `ReleaseChannel: "preview"` to opt into the separate preview channel. For local development, an absolute `ORBI_EXECUTABLE_PATH` skips managed selection at launch; don't combine it with a version or channel.
+
+## Downloads and cache
+
+The SDK checks the ZIP size and SHA-256, extracts to a temporary directory and verifies the main executable's path, permissions and SHA-256 before publishing the directory atomically. Linux requires `/usr/bin/curl` for JavaScript and Python and `/usr/bin/unzip` for JavaScript. Mac extraction uses `ditto` to preserve app framework links. All three SDKs recheck the main executable on reuse.
+
+Cache location: `kernels/` under `ORBI_CACHE_ROOT`, or under `~/Library/Caches/OrbiBrowser` on macOS, `%LOCALAPPDATA%\OrbiBrowser\Cache` on Windows, or `$XDG_CACHE_HOME/OrbiBrowser` (default `~/.cache/OrbiBrowser`) on Linux. Installers normally retain the newest two patches per major plus the build being installed. Concurrent installs of one bundle share a lock. Downloads time out after 600 seconds. An abandoned lock can be reclaimed after 15 minutes.
+
+A trusted absolute `ORBI_RELEASE_MANIFEST` file takes precedence over the CDN and may point to alternate HTTPS archives or loopback HTTP fixtures. Treat it as executable input. Online manifests must use the exact versioned HTTPS paths above. Redirects are not followed. A network outage or HTTP 4xx/5xx can use a nonempty bundled manifest; malformed or empty online manifests never fall back. The bundled development manifests are empty. A managed installation requires a published entry or a trusted local manifest.
+
+## Managed fonts
+
+Without a managed profile font directory, SDK launches ensure the selected platform catalog and font files exist under `~/.orbibrowser/fonts` (`ORBI_FONT_ROOT` overrides the root for tests). The layout is `fonts/<windows|mac|android>/catalog` (gzip-compressed JSON) plus flat font files. Catalog and font objects download from `https://download.orbibrowser.com/fonts/<platform>/catalog` and `/objects/<sha256>` (`ORBI_FONT_BASE_URL` overrides the origin for staging or loopback tests).
+
+Each launch fetches the latest catalog. Unchanged files are reused; missing or changed files download to `<name>.new`, are checked for exact size and SHA-256, and then replace the old file. Removed entries are deleted after the new catalog is atomically published. `catalog` is written last, so a failed download never exposes a catalog pointing at missing files. A complete local pack remains usable offline; an absent or incomplete pack fails before launching the kernel. The kernel independently loads and verifies `~/.orbibrowser/fonts/<platform>/catalog`.
+
+## `orbi` CLI and upgrades
+
+From the checkout root, `npm install -g .` installs the `orbi` command alongside the `orbibrowser` library. It shares the JavaScript core but is a separate executable entry point; it does not initialize Playwright.
+
+```sh
+orbi install                   # Latest native stable release
+orbi install 159               # Latest native stable patch on 159
+orbi install 159.0.8154.112.1  # Exact build
+orbi list                      # Local native cache, newest first; works offline
+orbi upgrade                   # Ensure latest native stable; do not migrate profiles
+orbi install 159 --channel preview
+orbi info work
+orbi upgrade work --kernel 160
+orbi fonts sync --platform windows
+```
+
+Only `orbi upgrade <profile> --kernel <major|version>` migrates a profile across major lines. Close the profile first. The command checks for a live session, installs and verifies the requested higher major, and updates `.orbi-environment.json` atomically without changing profile data or target platform. An incompatible launch or patch downgrade returns `ENV_KERNEL_MISMATCH`.
+
+## Preparing a release manifest
+
+Use final portable ZIPs, not installers. The offline tool accepts one or more of the five native targets. Supply the latest published manifest as `--manifest` so other hosts, channels and older major lines remain available. For a first release, start with `contract/releases-v1.json`. Write to a new or empty directory:
+
+```sh
+python3 tools/release_manifest.py --channel stable --version 159.0.8154.112.1 \
+  --manifest "$CURRENT_MANIFEST" --output-dir "$CANDIDATE" \
+  --mac-arm64 "$INPUT/OrbiBrowser-mac-arm64.zip" \
+  --mac-x64 "$INPUT/OrbiBrowser-mac-x64.zip" \
+  --win-x64 "$INPUT/OrbiBrowser-win-x64.zip" \
+  --linux-x64 "$INPUT/OrbiBrowser-linux-x64.zip" \
+  --linux-arm64 "$INPUT/OrbiBrowser-linux-arm64.zip"
+```
+
+Timestamped build names (`OrbiBrowser-<label>-<five-part-version>-<YYYYMMDDhhmm>.zip`) also work without `--version`. The default executable paths are `OrbiBrowser.app/Contents/MacOS/OrbiBrowser`, `orbibrowser.exe` and `orbibrowser`. Override an entry with e.g. `--linux-x64-executable chrome`. Preserve the executable bits of Linux helpers. Use `--base-url` only for a private manifest.
+
+The tool checks paths, file modes and SHA-256 digests. It writes only the supplied ZIPs under `kernels/<version>/` and a merged `kernels/releases-v1.json`. Every release records `host`, `channel`, `version`, `url`, `bytes`, `sha256`, `executable` and `executableSha256`. Never replace a published ZIP at an existing URL: increase the revision if bytes change. Upload the new ZIPs first, verify them, then publish the manifest last. Keep the [bundled manifest](../contract/releases-v1.json) and `go/releases-v1.json` in sync when shipping a new SDK. The tool does not sign, upload or publish anything.

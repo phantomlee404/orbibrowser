@@ -1,0 +1,54 @@
+{
+  "stableOptions": {
+    "platform": ["windows", "macos", "android"],
+    "platformVersion": "text",
+    "gpuVendor": "text",
+    "hardwareConcurrency": "positiveInteger",
+    "deviceMemory": "positiveNumber",
+    "screenWidth": "positiveInteger",
+    "screenHeight": "positiveInteger",
+    "taskbarHeight": "nonnegativeInteger",
+    "maxTouchPoints": "nonnegativeInteger",
+    "mediaDevices": {
+      "fields": ["videoInput", "audioInput", "audioOutput"],
+      "min": 0,
+      "max": 64
+    },
+    "locale": "text",
+    "timezone": "text",
+    "webrtc": ["default", "custom", "disabled"],
+    "noise": "boolean",
+    "sapiVoices": "boolean"
+  },
+  "runtime": {
+    "headless": "boolean",
+    "proxy": "proxy",
+    "args": "strings",
+    "extensionPaths": "strings",
+    "startupUrls": "strings",
+    "userAgent": "text",
+    "colorScheme": ["light", "dark", "no-preference"],
+    "geoip": "boolean",
+    "geolocation": {
+      "latitude": { "min": -90, "max": 90, "required": true },
+      "longitude": { "min": -180, "max": 180, "required": true },
+      "accuracy": { "min": 0, "max": 40075000, "required": false }
+    },
+    "webrtcIp": "text",
+    "allow3pCookies": "boolean",
+    "searchEngine": ["google", "bing", "duckduckgo", "baidu", "yahoo"],
+    "transparentProxy": "boolean",
+    "transparentProxyDns": "text",
+    "fakeShadowRoot": "boolean"
+  },
+  "sdk": {
+    "browserVersion": "text",
+    "releaseChannel": ["stable", "preview"],
+    "licenseKey": "text",
+    "licenseRoute": ["auto", "direct", "proxy"],
+    "humanize": "boolean",
+    "humanPreset": "text",
+    "humanConfig": "object",
+    "stealthArgs": "boolean"
+  }
+}

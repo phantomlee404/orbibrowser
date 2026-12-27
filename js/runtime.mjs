@@ -1,0 +1,69 @@
+import {
+  defaultTargetPlatform, identityTargetPlatform, isKernelMajor, isKernelVersion, kernelMajor,
+  kernelMismatch, legacyKernelVersion, readEnvironment, TARGET_PLATFORMS, writeEnvironment
+} from './environment.mjs'
+import { executable } from './kernel.mjs'
+import { syncFonts } from './fonts.mjs'
+import { compareVersions, selectRelease } from './releases.mjs'
+
+async function requestedKernelVersion(selection, releaseChannel) {
+  try { return (await selectRelease({ browserVersion: selection, releaseChannel })).version }
+  catch { return selection }
+}
+
+export async function prepareRuntime(prepared, resolve = executable) {
+  const directory = prepared.directory
+  const metadata = directory ? await readEnvironment(directory) : null
+  const requestedPlatform = prepared.request.stableOptions.platform
+  if (metadata) {
+    if (requestedPlatform !== undefined && requestedPlatform !== metadata.targetPlatform) {
+      throw Error('PROFILE_INPUT_MISMATCH')
+    }
+  }
+  let targetPlatform = metadata?.targetPlatform ?? requestedPlatform
+  if (!targetPlatform && directory) targetPlatform = await identityTargetPlatform(directory)
+  if (!targetPlatform) targetPlatform = defaultTargetPlatform()
+  if (!TARGET_PLATFORMS.includes(targetPlatform)) throw TypeError('INVALID_TARGET_PLATFORM')
+  const legacy = !metadata && directory ? await legacyKernelVersion(directory) : undefined
+  if (legacy === null) throw Error('ENVIRONMENT_METADATA_MISSING')
+  const environmentRecord = metadata ?? (legacy ? { inferred: true } : null)
+  const environmentMajor = metadata ? kernelMajor(metadata.kernelVersion) : legacy ? legacy.major : null
+  const environmentDisplay = metadata ? metadata.kernelVersion : legacy ? legacy.version : null
+
+  const selection = prepared.kernel
+  const requested = selection.browserVersion
+  const channel = selection.releaseChannel ?? 'stable'
+
+  const local = process.env.ORBI_EXECUTABLE_PATH !== undefined
+  if (environmentRecord && requested !== undefined) {
+    if (!isKernelVersion(requested) && !isKernelMajor(requested)) throw TypeError('INVALID_KERNEL_VERSION')
+    const requestedMajor = isKernelMajor(requested) ? requested : kernelMajor(requested)
+    if (requestedMajor !== environmentMajor) {
+      throw kernelMismatch(environmentDisplay,
+        local ? requested : await requestedKernelVersion(requested, channel), prepared.profile)
+    }
+  }
+  if (local) {
+    prepared.executable = await resolve(selection)
+    await syncFonts({ platform: targetPlatform })
+    return prepared
+  }
+  const item = await selectRelease({
+    browserVersion: requested ?? environmentMajor ?? undefined, releaseChannel: channel
+  })
+  if (metadata && compareVersions(item.version, metadata.kernelVersion) < 0) {
+    throw kernelMismatch(metadata.kernelVersion, item.version, prepared.profile)
+  }
+  // Do not advance profile metadata until the selected bundle has been verified.
+  prepared.executable = await resolve(selection, item)
+  prepared.kernel = { browserVersion: item.version, releaseChannel: channel }
+  if (directory) {
+    const next = { targetPlatform, kernelVersion: item.version }
+    if (!metadata || metadata.targetPlatform !== next.targetPlatform ||
+        metadata.kernelVersion !== next.kernelVersion) {
+      await writeEnvironment(directory, next)
+    }
+  }
+  await syncFonts({ platform: targetPlatform })
+  return prepared
+}

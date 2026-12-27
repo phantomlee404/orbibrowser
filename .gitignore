@@ -1,0 +1,35 @@
+# Local state and credentials
+.DS_Store
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.local
+.orbibrowser/
+.orbi-*
+/profiles/
+/cache/
+/artifacts/
+/releases/
+AGENTS.md
+
+# Dependencies, package outputs and test caches
+node_modules/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.coverage
+dist/
+build/
+coverage/
+*.test
+*.test.exe
+*.tgz
+*.whl
+*.zip

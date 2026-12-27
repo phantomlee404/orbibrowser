@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "orbibrowser"
+description = "Launch OrbiBrowser, manage local profiles and connect any CDP client."
+version = "0.1.0.dev0"
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["websocket-client==1.9.2"]
+
+[project.urls]
+Homepage = "https://orbibrowser.com/"
+Repository = "https://github.com/phantomlee404/orbibrowser"
+Issues = "https://github.com/phantomlee404/orbibrowser/issues"
+
+[project.optional-dependencies]
+geoip = ["maxminddb==3.3.0"]
+test = ["playwright==1.65.3"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/python/orbibrowser/**/*.py",
+  "/contract/options-v1.json",
+  "/contract/releases-v1.json",
+  "/README.md",
+  "/LICENSE",
+  "/pyproject.toml",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/orbibrowser"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"contract/options-v1.json" = "orbibrowser/options-v1.json"
+"contract/releases-v1.json" = "orbibrowser/releases-v1.json"
