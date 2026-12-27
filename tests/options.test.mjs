@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { normalizeOptions } from '../js/options.mjs'
+import { normalizeOptions } from '../dist/typescript/options.js'
 
 // Run the same public examples and error cases through both adapters.
 const cases = [

@@ -10,7 +10,7 @@ The API key is supplied through `ORBI_LICENSE_KEY` by default. Set `ORBI_LICENSE
 
 For kernel 159 the SDKs report one of five native license hosts: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, or `win32-x64`. Use a kernel that matches the SDK process architecture. Mixed-architecture launches are not supported. The service decides which exact five-part builds and hosts it accepts. This is independent of the profile's target platform and managed downloads.
 
-The Python and JavaScript launch methods accept `license_key` in Python or `licenseKey` in JavaScript. An explicit value takes precedence over `ORBI_LICENSE_KEY`. The SDK removes that variable from the browser environment. Do not log the key or put it in source control.
+The Python and Node.js launch methods accept `license_key` in Python or `licenseKey` in Node.js. An explicit value takes precedence over `ORBI_LICENSE_KEY`. The SDK removes that variable from the browser environment. Do not log the key or put it in source control.
 
 `license_route` / `licenseRoute` defaults to `auto`: use the configured fixed proxy, otherwise connect directly. `direct` always connects directly. `proxy` requires a configured proxy. Local loopback tests must connect directly. License requests never follow redirects or fall back to a different route after a failure.
 
@@ -33,7 +33,7 @@ A persistent profile ID is a digest of its normalized name. Like the installatio
 
 Managed launches can fetch a version manifest, a native browser archive and a font catalog or individual font objects. Hosts serving those requests see the connecting IP and requested paths. See [distribution](distribution.md) for locations and local overrides.
 
-## Network settings and GeoIP (Python and JavaScript)
+## Network settings and GeoIP (Python and Node.js)
 
 `proxy` accepts a fixed HTTP, HTTPS or SOCKS5 URL, or an object with a `server` field. Default ports are 80, 443 and 1080. SOCKS5 resolves hostnames through the proxy. A proxy alone doesn't switch language, time zone or location.
 
@@ -41,7 +41,7 @@ HTTP and HTTPS support Basic authentication with `proxy={"server": server, "user
 
 The SDK supplies credentials to system curl through standard input and to the browser through the private launch channel. They apply only to this run. Exit checks and proxied authorization use the same credentials. A rejected exit check returns `PROXY_EXIT_UNAVAILABLE`. Without a check, authentication failures surface on navigation.
 
-`geoip` is off by default. Enabling it requires a fixed proxy and the optional database dependency. Install the Python `geoip` extra or JavaScript `mmdb-lib` to enable it. The SDK queries `https://api.ipify.org/` through the configured proxy and looks up the observed address locally. A proxied session using custom or omitted WebRTC settings also checks the exit when GeoIP is off. With GeoIP off and native or disabled WebRTC, the SDK skips this check. It doesn't probe the host's direct address. The browser checks the address format and rejects conflicting settings; it does not independently attest the exit.
+`geoip` is off by default. Enabling it requires a fixed proxy and the optional database dependency. Install the Python `geoip` extra or Node.js `mmdb-lib` to enable it. The SDK queries `https://api.ipify.org/` through the configured proxy and looks up the observed address locally. A proxied session using custom or omitted WebRTC settings also checks the exit when GeoIP is off. With GeoIP off and native or disabled WebRTC, the SDK skips this check. It doesn't probe the host's direct address. The browser checks the address format and rejects conflicting settings; it does not independently attest the exit.
 
 Both SDKs share `ORBI_CACHE_ROOT/geoip/GeoLite2-City.cache`. Cache roots default to `~/Library/Caches/OrbiBrowser` and `%LOCALAPPDATA%\OrbiBrowser\Cache`. The first lookup downloads the database using system curl on the host network. After 23 days from the database build and at least a day since the last write, the SDK can refresh in the background. At 30 days, the SDK rechecks under a shared lock, removes the expired copy and downloads a replacement before use. Failure returns `GEOIP_UNAVAILABLE`. Remove old caches when you stop using the SDK; there is no resident cleanup service.
 

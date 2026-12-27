@@ -10,11 +10,11 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { syncFonts } from '../js/fonts.mjs'
-import { readEnvironment, writeEnvironment } from '../js/environment.mjs'
-import { executable, selectRelease } from '../js/kernel.mjs'
-import { prepareRuntime } from '../js/runtime.mjs'
-import { profilePath } from '../js/profile.mjs'
+import { syncFonts } from '../dist/typescript/fonts.js'
+import { readEnvironment, writeEnvironment } from '../dist/typescript/environment.js'
+import { executable, selectRelease } from '../dist/typescript/kernel.js'
+import { prepareRuntime } from '../dist/typescript/runtime.js'
+import { profilePath } from '../dist/typescript/profile.js'
 
 const python = (code, env = {}, ...args) => promisify(execFile)(
   process.env.PYTHON ?? 'python3', ['-B', '-c', code, ...args],

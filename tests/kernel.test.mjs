@@ -12,7 +12,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { installKernel } from 'orbibrowser'
-import { host, bundleLabels } from '../js/host.mjs'
+import { host, bundleLabels } from '../dist/typescript/host.js'
 
 const digest = buffer => createHash('sha256').update(buffer).digest('hex')
 const python = (code, ...args) => promisify(execFile)(process.env.PYTHON ?? 'python3', ['-B', '-c', code, ...args],
@@ -43,7 +43,7 @@ test('download privacy: private query stays off argv and unpack errors omit path
   try {
     process.env.ORBI_CACHE_ROOT = root
     process.env.ORBI_RELEASE_MANIFEST = manifest
-    const sdk = await import('../js/kernel.mjs?privacy')
+    const sdk = await import('../dist/typescript/kernel.js?privacy')
     await publish(url + '\n')
     await assert.rejects(sdk.installKernel(), /INVALID_KERNEL_URL/)
     assert.equal(stub.mock.callCount(), 0)

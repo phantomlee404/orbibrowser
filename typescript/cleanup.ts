@@ -5,8 +5,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { errorCode } from './errors.js'
 
-async function identity(dir) {
+async function identity(dir: string) {
   const stat = await fs.lstat(dir, { bigint: true })
   const marker = await fs.lstat(path.join(dir, '.orbi-ephemeral'), { bigint: true })
   if (!stat.isDirectory() || !marker.isFile() || marker.size !== 0n ||
@@ -14,12 +15,16 @@ async function identity(dir) {
   return `${stat.dev}:${stat.ino}:${marker.dev}:${marker.ino}`
 }
 
-async function watch({ dir, pid }) {
-  if (!Number.isSafeInteger(pid) || pid <= 1 || !path.isAbsolute(dir) ||
+async function watch(message: unknown) {
+  if (!message || typeof message !== 'object' || !('dir' in message) || !('pid' in message) ||
+      !process.send) throw Error()
+  const { dir, pid } = message
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 ||
+      typeof dir !== 'string' || !path.isAbsolute(dir) ||
       !/^orbi-cdp-js-[a-zA-Z0-9]{6}$/.test(path.basename(dir)) ||
       await fs.realpath(path.dirname(dir)) !== await fs.realpath(os.tmpdir())) throw Error()
   const original = await identity(dir)
-  const disconnected = new Promise(resolve => process.once('disconnect', resolve))
+  const disconnected = new Promise<void>(resolve => process.once('disconnect', resolve))
   process.send('armed')
   await disconnected
   for (let i = 0; i < 150; ++i) {
@@ -27,7 +32,7 @@ async function watch({ dir, pid }) {
     try {
       process.kill(pid, 0)
     } catch (error) {
-      if (error.code !== 'ESRCH') return
+      if (errorCode(error) !== 'ESRCH') return
       // Give normal framework teardown priority. Recheck both identities
       // after moving the directory out of the framework's namespace.
       if (!path.basename(dir).startsWith('orbi-cdp-js-')) await delay(500)

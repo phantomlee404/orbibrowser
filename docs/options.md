@@ -1,10 +1,22 @@
 # SDK parameter reference
 
-Use `launch(**options)` in Python and `await launch(options)` in JavaScript. These are **flat** arguments, not nested `stableOptions` and `runtime` objects. This reference covers arguments accepted by the current SDKs. A compatible browser build is required to apply them.
+Use `launch(**options)` in Python and `await launch(options)` in TypeScript or JavaScript. These are **flat** arguments, not nested `stableOptions` and `runtime` objects. This reference covers arguments accepted by the current SDKs. A compatible browser build is required to apply them.
+
+The Node.js package includes its own types. Use `satisfies` to check reusable settings without widening literal options:
+
+```ts
+import { launch, type LaunchOptions } from 'orbibrowser'
+
+const options = { profile: 'work', headless: true, releaseChannel: 'stable' } satisfies LaunchOptions
+const instance = await launch(options)
+await instance.close()
+```
+
+Type checks complement runtime validation of ranges, paths and settings read from external data.
 
 ## Lifecycle, downloads and authorization
 
-| Python | JavaScript | Go `Options` | Type and behavior |
+| Python | TS / JS | Go `Options` | Type and behavior |
 | --- | --- | --- | --- |
 | `profile` | `profile` | `Profile` | Name, not a path. Omit for a temporary profile. |
 | `detached` | `detached` | `Detached` | Boolean, default false. Requires a name; the browser can outlive the caller. |
@@ -15,13 +27,13 @@ Use `launch(**options)` in Python and `await launch(options)` in JavaScript. The
 | `license_key` | `licenseKey` | Environment only | API key. Prefer `ORBI_LICENSE_KEY`. An explicit option takes precedence. |
 | `license_route` | `licenseRoute` | — | `auto` (use the configured proxy when present), `direct` or `proxy` (requires a proxy). |
 
-Go accepts these six exported fields in `Options`. Call `Launch()` or `Launch(Options{...})`. `LaunchContext(ctx, options)` bounds startup only. The remaining tables apply to Python and JavaScript.
+Go accepts these six exported fields in `Options`. Call `Launch()` or `Launch(Options{...})`. `LaunchContext(ctx, options)` bounds startup only. The remaining tables apply to Python and Node.js.
 
 ## Profile settings
 
 Set these and `platform` when creating a [named profile](profiles.md). When reopening, reuse the same profile rather than reconfiguring its identity. Omitted values use browser defaults.
 
-| Python | JavaScript | Type and behavior |
+| Python | TS / JS | Type and behavior |
 | --- | --- | --- |
 | `seed` | `seed` | Integer 0 to 2⁵³−1 or a string of 32 hex digits. Not a backup of profile data. |
 | `platform_version` | `platformVersion` | Nonempty string: target OS version. |
@@ -39,11 +51,11 @@ Set these and `platform` when creating a [named profile](profiles.md). When reop
 | `noise` | `noise` | Boolean: browser noise setting for this profile. |
 | `sapi_voices` | `sapiVoices` | Boolean: use the browser's SAPI voice setting. |
 
-Media keys are `video_input`, `audio_input` and `audio_output` in Python; `videoInput`, `audioInput` and `audioOutput` in JavaScript. They do not grant capture permission. Screen dimensions are separate from a client-supplied viewport.
+Media keys are `video_input`, `audio_input` and `audio_output` in Python; `videoInput`, `audioInput` and `audioOutput` in TypeScript and JavaScript. They do not grant capture permission. Screen dimensions are separate from a client-supplied viewport.
 
 ## Per-launch settings
 
-| Python | JavaScript | Type and behavior |
+| Python | TS / JS | Type and behavior |
 | --- | --- | --- |
 | `proxy` | `proxy` | Fixed HTTP, HTTPS or SOCKS5 URL, or an object with `server`. HTTP(S) can include both `username` and `password` as separate fields, never in the URL. |
 | `geoip` | `geoip` | Boolean, default false. Requires a fixed proxy and optional GeoIP dependencies. See [network requests](privacy.md). |
@@ -61,7 +73,7 @@ Allowed switches: `--window-size=1200,800`, `--window-position=-20,10`, `--start
 
 ## Other methods
 
-| Action | Python | JavaScript | Go |
+| Action | Python | TS / JS | Go |
 | --- | --- | --- | --- |
 | Install only | `install_kernel(browser_version="159")` | `await installKernel({ browserVersion: '159' })` | `InstallKernel(KernelOptions{BrowserVersion: "159"})` |
 | Reconnect | `connect("work")` | `await connect('work')` | `Connect("work")` |

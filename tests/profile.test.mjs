@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { connect, launch } from 'orbibrowser'
 import { withContext } from './context.mjs'
-import { profilePath } from '../js/profile.mjs'
+import { profilePath } from '../dist/typescript/profile.js'
 
 const python = source => promisify(execFile)(process.env.PYTHON ?? 'python3', ['-B', '-c', source],
   { cwd: fileURLToPath(new URL('../python/', import.meta.url)) })

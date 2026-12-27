@@ -1,6 +1,6 @@
 # Profiles and CDP clients
 
-Use a named profile to retain local site data: `launch(profile="work")` in Python or `await launch({ profile: 'work' })` in JavaScript. Use the browser's existing default context for stored data. A new incognito context has separate storage.
+Use a named profile to retain local site data: `launch(profile="work")` in Python or `await launch({ profile: 'work' })` in Node.js. Use the browser's existing default context for stored data. A new incognito context has separate storage.
 
 ```python
 from orbibrowser import launch
@@ -86,9 +86,9 @@ For the reverse direction use `await launch({ profile: 'work', detached: true })
 
 The SDK creates a per-launch Unix socket or Windows named pipe before starting Chromium. The browser verifies the service process. The SDK checks a random token before sending launch data, then checks the process and request IDs in the receipt. The browser generates configuration in memory. The local handshake is separate from license verification. Do not log the normalized launch object or put it in profile metadata or command-line arguments.
 
-Python and JavaScript use a separate cleanup process for temporary profiles. Go closes the browser through its private pipe and removes the owned temporary directory on `Close()`. Always defer `Close()` for ordinary Go launches: abrupt program termination closes the pipe but can leave temporary files.
+Python and Node.js use a separate cleanup process for temporary profiles. Go closes the browser through its private pipe and removes the owned temporary directory on `Close()`. Always defer `Close()` for ordinary Go launches: abrupt program termination closes the pipe but can leave temporary files.
 
-| Operation | Python | JavaScript | Go |
+| Operation | Python | Node.js | Go |
 | --- | --- | --- | --- |
 | Start | `launch()` | `await launch()` | `Launch()` |
 | Reconnect to a running detached profile | `connect("work")` | `await connect("work")` | `Connect("work")` |

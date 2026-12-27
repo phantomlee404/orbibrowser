@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cityFields, prepareLaunch, probeAddress } from '../js/prepare.mjs'
+import { cityFields, prepareLaunch, probeAddress } from '../dist/typescript/prepare.js'
 
 const python = (script, data) => JSON.parse(execFileSync(process.env.PYTHON ?? 'python3', ['-B', '-c', `
 import json, sys

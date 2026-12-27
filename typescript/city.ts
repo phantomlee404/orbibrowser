@@ -6,18 +6,47 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { errorCode } from './errors.js'
+
+export interface CityRecord {
+  country?: { iso_code?: string }
+  location?: { time_zone?: string; latitude?: number; longitude?: number; accuracy_radius?: number }
+}
+
+interface CityReader {
+  metadata: {
+    databaseType: string
+    ipVersion: number
+    binaryFormatMajorVersion: number
+    nodeCount: number
+    buildEpoch: Date
+  }
+  get(ipAddress: string): CityRecord | null
+}
+
+// Keep the optional decoder out of the required build and runtime dependencies.
+function loadDecoder(): Promise<{ Reader: new (data: Buffer) => CityReader }> {
+  const name = 'mmdb-lib'
+  return import(name)
+}
+
+function windowsRoot(key: 'SystemRoot' | 'LOCALAPPDATA') {
+  const dir = process.env[key]
+  if (!dir) throw Error('MISSING_WINDOWS_DIRECTORY')
+  return dir
+}
 
 const win = process.platform === 'win32'
-export const curl = win ? path.join(process.env.SystemRoot, 'System32', 'curl.exe') : '/usr/bin/curl'
+export const curl = win ? path.join(windowsRoot('SystemRoot'), 'System32', 'curl.exe') : '/usr/bin/curl'
 const mirror = 'https://raw.githubusercontent.com/P3TERX/GeoLite.mmdb/download/GeoLite2-City.mmdb'
 const limit = 128 * 1024 * 1024
 const day = 86400000
-const digest = data => createHash('sha256').update(data).digest('hex')
+const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 const self = fileURLToPath(import.meta.url)
 
 async function location() {
   const root = process.env.ORBI_CACHE_ROOT ?? (win
-    ? path.join(process.env.LOCALAPPDATA, 'OrbiBrowser', 'Cache')
+    ? path.join(windowsRoot('LOCALAPPDATA'), 'OrbiBrowser', 'Cache')
     : path.join(os.homedir(), 'Library', 'Caches', 'OrbiBrowser'))
   if (!path.isAbsolute(root) || root.split(/[\\/]/).includes('..')) throw Error()
   const dir = path.join(root, 'geoip')
@@ -26,8 +55,8 @@ async function location() {
   return path.join(dir, 'GeoLite2-City.cache')
 }
 
-async function decode(data) {
-  const { Reader } = await import('mmdb-lib')
+async function decode(data: Buffer) {
+  const { Reader } = await loadDecoder()
   const reader = new Reader(data)
   const m = reader.metadata
   if (m.databaseType !== 'GeoLite2-City' || m.ipVersion !== 6 || m.binaryFormatMajorVersion !== 2 ||
@@ -35,12 +64,12 @@ async function decode(data) {
   return reader
 }
 
-function expired(epoch, now) {
+function expired(epoch: number, now: number) {
   return epoch <= now - 30 * day || epoch > now + day
 }
 
-async function read(file, locked = false) {
-  const info = await fs.lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e })
+async function read(file: string, locked = false) {
+  const info = await fs.lstat(file).catch((e: unknown) => { if (errorCode(e) !== 'ENOENT') throw e })
   if (!info) return
   if (!info.isFile()) throw Error()
   if (info.size <= 64 || info.size > limit + 64) return
@@ -59,7 +88,7 @@ async function read(file, locked = false) {
   return { reader, stale: age < 0 || age >= 30 * day || (now - epoch >= 23 * day && age >= day) }
 }
 
-async function update(file, background) {
+async function update(file: string, background: boolean) {
   const lock = file + '.sdk-lock'
   const deadline = performance.now() + 400000
   for (;;) {
@@ -67,7 +96,7 @@ async function update(file, background) {
       await (await fs.open(lock, 'wx', 0o600)).close()
       break
     } catch (e) {
-      if (e.code !== 'EEXIST' || performance.now() >= deadline) throw e
+      if (errorCode(e) !== 'EEXIST' || performance.now() >= deadline) throw e
       const info = await fs.lstat(lock).catch(() => null)
       if (info && !info.isFile()) throw Error()
       if (info && Date.now() - info.mtimeMs > 450000) await fs.unlink(lock).catch(() => {})
@@ -100,15 +129,16 @@ async function update(file, background) {
   }
 }
 
-export async function cityReader() {
+export async function cityReader(): Promise<CityReader> {
   // An optional decoder missing from the install must not cause a download.
-  try { await import('mmdb-lib') }
+  try { await loadDecoder() }
   catch { throw Error('GeoIP requires mmdb-lib') }
   try {
     const file = await location()
     const cache = await read(file)
-    if (!cache) return await update(file, false)
-    if (cache.stale) {
+    const reader = cache?.reader ?? await update(file, false)
+    if (!reader) throw Error()
+    if (cache?.stale) {
       try {
         const child = spawn(process.execPath, [self, '--refresh'], {
           stdio: 'ignore', detached: true, windowsHide: true
@@ -117,7 +147,7 @@ export async function cityReader() {
         child.unref()
       } catch { /* Retry on the next launch. */ }
     }
-    return cache.reader
+    return reader
   } catch {
     throw Error('GEOIP_UNAVAILABLE')
   }

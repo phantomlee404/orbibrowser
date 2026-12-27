@@ -1,15 +1,32 @@
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { isKernelMajor, isKernelVersion, parseKernelVersion } from './environment.mjs'
-import { bundleLabels, host } from './host.mjs'
+import { isKernelMajor, isKernelVersion, parseKernelVersion } from './environment.js'
+import { bundleLabels, host, isHost, type Host } from './host.js'
+import type { ReleaseChannel } from './types.js'
+
+export interface Release {
+  host: Host
+  channel: ReleaseChannel
+  version: string
+  url: string
+  bytes: number
+  sha256: string
+  executable: string
+  executableSha256: string
+  local: boolean
+}
 
 const base = 'https://download.orbibrowser.com/kernels'
-const embedded = new URL('../contract/releases-v1.json', import.meta.url)
+const embedded = new URL('../../contract/releases-v1.json', import.meta.url)
 const manifestLimit = 2 * 1024 * 1024
 const digest = /^[0-9a-f]{64}$/
 const invalid = () => Error('INVALID_RELEASE_MANIFEST')
 
-export function compareVersions(a, b) {
+export function isReleaseChannel(channel: unknown): channel is ReleaseChannel {
+  return channel === 'stable' || channel === 'preview'
+}
+
+export function compareVersions(a: string, b: string) {
   const left = parseKernelVersion(a).parts
   const right = parseKernelVersion(b).parts
   for (let i = 0; i < left.length; i++) {
@@ -18,16 +35,16 @@ export function compareVersions(a, b) {
   return 0
 }
 
-function parse(bytes) {
+function parse(bytes: Uint8Array): unknown[] {
   if (bytes.length > manifestLimit) throw invalid()
-  let data
+  let data: { version?: unknown; releases?: unknown } | null
   try { data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
   catch { throw invalid() }
   if (data?.version !== 1 || !Array.isArray(data.releases)) throw invalid()
   return data.releases
 }
 
-async function fetchManifest() {
+async function fetchManifest(): Promise<Buffer | null> {
   const response = await fetch(base + '/releases-v1.json', {
     redirect: 'manual', signal: AbortSignal.timeout(10000)
   })
@@ -36,7 +53,7 @@ async function fetchManifest() {
     if (response.status >= 400) return null
     throw invalid()
   }
-  const chunks = []
+  const chunks: Uint8Array[] = []
   let size = 0
   for await (const chunk of response.body) {
     size += chunk.byteLength
@@ -57,8 +74,8 @@ async function manifest() {
     } catch { throw invalid() }
   }
 
-  const bytes = await fetchManifest().catch(error => {
-    if (error.message === 'INVALID_RELEASE_MANIFEST') throw error
+  const bytes = await fetchManifest().catch((error: unknown) => {
+    if (error instanceof Error && error.message === 'INVALID_RELEASE_MANIFEST') throw error
     return null
   })
   // Never mask a malformed, redirected or explicitly empty CDN manifest.
@@ -67,14 +84,23 @@ async function manifest() {
   return { entries, privateManifest: false }
 }
 
-function validate(item, privateManifest) {
-  if (!item || typeof item.host !== 'string' || !Object.hasOwn(bundleLabels, item.host) ||
-      !['stable', 'preview'].includes(item.channel) || !isKernelVersion(item.version) ||
+function checkEntry(value: unknown): asserts value is Omit<Release, 'local'> {
+  if (!value || typeof value !== 'object') throw invalid()
+  const item = value as Record<string, unknown>
+  if (!isHost(item.host) || !isReleaseChannel(item.channel) ||
+      typeof item.version !== 'string' || !isKernelVersion(item.version) ||
       !item.version.split('.').every(n => Number.isSafeInteger(Number(n))) ||
-      ![item.sha256, item.executableSha256, item.executable, item.url].every(v => typeof v === 'string') ||
-      !digest.test(item.sha256) || !digest.test(item.executableSha256) ||
+      typeof item.sha256 !== 'string' || !digest.test(item.sha256) ||
+      typeof item.executableSha256 !== 'string' || !digest.test(item.executableSha256) ||
+      typeof item.executable !== 'string' || typeof item.url !== 'string' ||
       !item.executable.split('/').every(s => /^[a-zA-Z0-9][a-zA-Z0-9._ -]*$/.test(s) && !/[. ]$/.test(s)) ||
-      !Number.isSafeInteger(item.bytes) || item.bytes <= 0 || item.bytes > 2 ** 31) throw invalid()
+      typeof item.bytes !== 'number' || !Number.isSafeInteger(item.bytes) || item.bytes <= 0 || item.bytes > 2 ** 31) {
+    throw invalid()
+  }
+}
+
+function validate(item: unknown, privateManifest: boolean): Release {
+  checkEntry(item)
   if (!item.url.isWellFormed() || /[\x00-\x1f\x7f]/.test(item.url)) throw Error('INVALID_KERNEL_URL')
   const expected = `${base}/${item.version}/OrbiBrowser-${bundleLabels[item.host]}.zip`
   if (!privateManifest && item.url !== expected) throw Error('INVALID_KERNEL_URL')
@@ -87,15 +113,18 @@ function validate(item, privateManifest) {
   return { ...item, local }
 }
 
-export async function selectRelease({ browserVersion: version, releaseChannel = 'stable' } = {}) {
+// The CLI passes unvalidated strings; the public SDK accepts KernelOptions.
+export async function selectRelease({
+  browserVersion: version, releaseChannel = 'stable'
+}: { browserVersion?: string; releaseChannel?: string } = {}): Promise<Release> {
   if (!host) throw Error('UNSUPPORTED_HOST')
-  if (!['stable', 'preview'].includes(releaseChannel) ||
+  if (!isReleaseChannel(releaseChannel) ||
       (version !== undefined && !isKernelMajor(version) && !isKernelVersion(version))) {
     throw TypeError('INVALID_KERNEL_VERSION')
   }
   const { entries, privateManifest } = await manifest()
-  let latest
-  const seen = new Set()
+  let latest: Release | undefined
+  const seen = new Set<string>()
   for (const entry of entries) {
     const item = validate(entry, privateManifest)
     const key = `${item.host}/${item.channel}/${item.version}`

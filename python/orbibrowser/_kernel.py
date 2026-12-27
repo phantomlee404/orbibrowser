@@ -176,7 +176,7 @@ def _release(lock, marker):
 
 @contextmanager
 def _install_lock(directory, staging):
-    # Same nonempty directory and unique owner marker as js/kernel.mjs.
+    # Same nonempty directory and unique owner marker as typescript/kernel.ts.
     lock = directory.with_name(directory.name + ".install-lock")
     marker = secrets.token_hex(16)
     pending = staging / "pending"

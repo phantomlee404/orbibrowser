@@ -1,6 +1,6 @@
 # OrbiBrowser
 
-Launch a local Chromium browser from **Python, JavaScript or Go**. Start with a clean profile, keep one by name, or reconnect from a different language using the same Chrome DevTools Protocol (CDP) endpoint.
+Launch a local Chromium browser from **Python, TypeScript / JavaScript or Go**. Start with a clean profile, keep one by name, or reconnect from a different language using the same Chrome DevTools Protocol (CDP) endpoint.
 
 ## Test results
 
@@ -9,7 +9,7 @@ The three examples below opened `https://example.com` on **OrbiBrowser 159 · ma
 | SDK | Client | Page title |
 | --- | --- | --- |
 | Python | Playwright | ✓ `Example Domain` |
-| JavaScript | Playwright | ✓ `Example Domain` |
+| TypeScript / JavaScript | Playwright | ✓ `Example Domain` |
 | Go | Rod | ✓ `Example Domain` |
 
 [See what was tested on each platform](docs/verification.md). These are browser integration checks, not production service benchmarks.
@@ -21,7 +21,7 @@ The three examples below opened `https://example.com` on **OrbiBrowser 159 · ma
 
 The [MIT license](LICENSE) covers the SDKs and CLI. The browser is distributed separately. Use a matching OrbiBrowser build, not the browser bundled with your automation framework. Until your build is available for managed download, set `ORBI_EXECUTABLE_PATH` to its absolute path. See [browser setup](docs/distribution.md) and [data handling](docs/privacy.md).
 
-For Python and JavaScript, clone the source and run the install commands from its **parent directory**:
+For Python and Node.js, clone the repository and run the install commands from its **parent directory**:
 
 ```sh
 git clone https://github.com/phantomlee404/orbibrowser.git
@@ -42,9 +42,16 @@ with launch() as instance, sync_playwright() as pw:
     print(page.title())
 ```
 
-### JavaScript · Playwright
+### TypeScript / JavaScript · Playwright
 
-Node.js 22+. Run `npm install ./orbibrowser playwright-core` and save as `title.mjs`.
+Use Node.js 22+. Build the checkout once, then install it in your project:
+
+```sh
+npm ci --prefix ./orbibrowser
+npm install ./orbibrowser playwright-core
+```
+
+Save as `title.mjs` and run `node title.mjs`, or use the same code in a TypeScript ESM project. The package includes declarations for `LaunchOptions`, `KernelOptions` and `BrowserInstance`.
 
 ```js
 import { launch } from 'orbibrowser'
@@ -90,7 +97,7 @@ func main() {
 
 ## CLI
 
-Install the `orbi` command from the same checkout with Node.js 22+. The CLI and SDKs share one cache. You don't need the CLI to launch a browser.
+Use Node.js 22+. If you skipped the Node.js example, run `npm ci --prefix ./orbibrowser` first. The CLI and SDKs share one cache. You don't need the CLI to launch a browser.
 
 ```sh
 npm install -g ./orbibrowser
@@ -108,9 +115,9 @@ The resolver compares version numbers, not strings. Existing profiles stay on th
 
 ## SDK parameters
 
-Pass keyword arguments to `launch()` in Python, an object to `launch()` in JavaScript, or `orbi.Options{...}` to `orbi.Launch()` in Go. Omit all options for a temporary, headless browser.
+Pass keyword arguments to `launch()` in Python, a `LaunchOptions` object to `launch()` in TypeScript or JavaScript, or `orbi.Options{...}` to `orbi.Launch()` in Go. Omit all options for a temporary, headless browser.
 
-| Python | JavaScript | Go | Purpose |
+| Python | TypeScript / JavaScript | Go | Purpose |
 | --- | --- | --- | --- |
 | `profile` | `profile` | `Profile` | Save local data under a name |
 | `detached` | `detached` | `Detached` | Keep a named browser running after the caller exits |
@@ -119,7 +126,7 @@ Pass keyword arguments to `launch()` in Python, an object to `launch()` in JavaS
 | `browser_version` | `browserVersion` | `BrowserVersion` | Major or exact five-part version |
 | `release_channel` | `releaseChannel` | `ReleaseChannel` | `stable` (default) or `preview` |
 
-Python and JavaScript also support the following options, shown in JavaScript spelling. Python uses snake_case.
+Python and Node.js also support the following options. Use camelCase in TypeScript and JavaScript, and snake_case in Python.
 
 | Scope | Options |
 | --- | --- |

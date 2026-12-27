@@ -8,7 +8,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { cityReader } from '../js/city.mjs'
+import { cityReader } from '../dist/typescript/city.js'
 
 test('GeoLite build time overrides fresh mtime; both SDKs retire expired data even when offline',
   { skip: !process.env.ORBI_TEST_CITY_CACHE }, async t => {

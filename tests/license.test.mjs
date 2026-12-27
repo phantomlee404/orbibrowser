@@ -9,8 +9,8 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { hostTag } from '../js/host.mjs'
-import { prepareLaunch } from '../js/prepare.mjs'
+import { hostTag } from '../dist/typescript/host.js'
+import { prepareLaunch } from '../dist/typescript/prepare.js'
 
 test('JS and Python agree on native launch hosts, including Linux aarch64', async () => {
   const cases = [
