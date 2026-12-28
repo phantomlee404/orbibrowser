@@ -45,7 +45,10 @@ func license() (*authorization, error) {
 	if !validKey.MatchString(key) {
 		return nil, errors.New("INVALID_LICENSE")
 	}
-	origin := os.Getenv("ORBI_LICENSE_ORIGIN")
+	origin, configured := os.LookupEnv("ORBI_LICENSE_ORIGIN")
+	if !configured {
+		origin = "https://api.orbibrowser.com"
+	}
 	m := validOrigin.FindStringSubmatch(origin)
 	if m == nil {
 		return nil, errors.New("INVALID_LICENSE_ORIGIN")

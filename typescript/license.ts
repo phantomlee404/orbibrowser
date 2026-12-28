@@ -50,7 +50,7 @@ export async function licenseOptions(
 ): Promise<Authorize | null> {
   if (key === undefined && route === undefined) return null
   if (typeof key !== 'string' || !/^orbi_[0-9a-f]{64}$/.test(key)) throw TypeError('INVALID_LICENSE')
-  const origin = process.env.ORBI_LICENSE_ORIGIN ?? ''
+  const origin = process.env.ORBI_LICENSE_ORIGIN ?? 'https://api.orbibrowser.com'
   const local = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)
   if ((!local && !/^https:\/\/[a-zA-Z0-9.-]+(?::[1-9]\d{0,4})?$/.test(origin)) ||
       Number(origin.split(':')[2] ?? 443) > 65535) throw TypeError('INVALID_LICENSE_ORIGIN')
