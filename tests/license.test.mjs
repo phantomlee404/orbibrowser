@@ -58,6 +58,14 @@ test('both SDKs use one installation and disclose only grant scope to the licens
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   process.env.ORBI_PROFILE_ROOT = root
+  delete process.env.ORBI_LICENSE_ORIGIN
+  assert.ok((await prepareLaunch({ licenseKey: key })).authorize)
+  await promisify(execFile)(process.env.PYTHON ?? 'python3', ['-B', '-c', `
+from orbibrowser._prepare import prepare_launch
+assert prepare_launch()['authorize']
+`], { cwd: fileURLToPath(new URL('../python/', import.meta.url)), env: { ...process.env, ORBI_LICENSE_KEY: key } })
+  process.env.ORBI_LICENSE_ORIGIN = ''
+  await assert.rejects(prepareLaunch({ licenseKey: key }), /INVALID_LICENSE_ORIGIN/)
   process.env.ORBI_LICENSE_ORIGIN = 'http://example.org'
   await assert.rejects(prepareLaunch({ licenseKey: key }), /INVALID_LICENSE_ORIGIN/)
   process.env.ORBI_LICENSE_ORIGIN = `http://127.0.0.1:${server.address().port}`

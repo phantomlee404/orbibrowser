@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func testCatalog(t *testing.T, version int, files []fontEntry) []byte {
@@ -231,5 +233,106 @@ func TestInstallKernelAndRetention(t *testing.T) {
 	}
 	if _, err = InstallKernel(KernelOptions{BrowserVersion: "161"}); err == nil || err.Error() != "KERNEL_NOT_PUBLISHED" {
 		t.Fatal("expected missing release", err)
+	}
+}
+
+func TestCacheGuardReadersAndWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".sync.guard")
+	get := func(shared bool) *cacheGuard {
+		lock, err := acquireGuard(path, "fixture", shared, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lock
+	}
+	a, b := get(true), get(true)
+	if a == nil || b == nil || get(false) != nil {
+		t.Fatal("expected concurrent readers and no writer")
+	}
+	a.release()
+	if get(false) != nil {
+		t.Fatal("lost second reader")
+	}
+	b.release()
+	writer := get(false)
+	if writer == nil || get(false) != nil || get(true) != nil {
+		t.Fatal("expected exclusive writer")
+	}
+	writer.publish(51)
+	writer.release()
+	next := get(false)
+	if next == nil {
+		t.Fatal("could not take over released guard")
+	}
+	next.release()
+}
+
+func TestCacheGuardOwnerExit(t *testing.T) {
+	const key = "ORBI_TEST_GUARD_PATH"
+	if path := os.Getenv(key); path != "" {
+		lock, err := acquireGuard(path, "fixture", false, true, false)
+		if err != nil || lock == nil {
+			t.Fatal("could not take fixture lock", err)
+		}
+		lock.publish(51)
+		os.Exit(23) // Do not release or reset progress.
+	}
+	path := filepath.Join(t.TempDir(), ".sync.guard")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCacheGuardOwnerExit$")
+	cmd.Env = append(os.Environ(), key+"="+path)
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 23 {
+		t.Fatal("unexpected guard helper exit", err)
+	}
+	lock, err := acquireGuard(path, "fixture", false, true, false)
+	if err != nil || lock == nil {
+		t.Fatal("writer blocked after owner exit", err)
+	}
+	defer lock.release()
+	var data [1]byte
+	if _, err := lock.file.ReadAt(data[:], 1); err != nil || data[0] != 0 {
+		t.Fatal("stale progress after takeover", err)
+	}
+}
+
+func TestPrefetchOtherPlatforms(t *testing.T) {
+	root := t.TempDir()
+	data := []byte("fixture-font-01")
+	entry := testEntry("sample.ttf", data)
+	catalog := testCatalog(t, 1, []fontEntry{entry})
+	requests := make(chan string, 12)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path
+		if strings.HasSuffix(r.URL.Path, "/catalog") {
+			w.Write(catalog)
+		} else {
+			w.Write(data)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("ORBI_FONT_ROOT", root)
+	t.Setenv("ORBI_FONT_BASE_URL", server.URL)
+	t.Setenv("ORBI_PREFETCH_FONTS", "1")
+	prefetchFonts("android")
+	deadline := time.Now().Add(5 * time.Second)
+	for _, folder := range []string{"windows", "mac"} {
+		dir := filepath.Join(root, folder)
+		for {
+			_, e := os.Stat(filepath.Join(dir, "catalog"))
+			if e == nil && matchesFontFile(filepath.Join(dir, entry.Name), entry) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("incomplete prefetch", folder)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if len(requests) != 4 {
+		t.Fatal("unexpected requests", len(requests))
+	}
+	for len(requests) > 0 {
+		if strings.Contains(<-requests, "android") {
+			t.Fatal("active platform prefetched")
+		}
 	}
 }

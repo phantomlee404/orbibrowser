@@ -6,7 +6,7 @@ Temporary profiles are intended for one run. Named [profiles](profiles.md) retai
 
 ## Licensing
 
-The API key is supplied through `ORBI_LICENSE_KEY` by default. Set `ORBI_LICENSE_ORIGIN` to the HTTPS origin supplied with the build, without a path or trailing slash. The service must match the browser's built-in public key. Only specially configured development builds support unlicensed local tests.
+The API key is supplied through `ORBI_LICENSE_KEY` by default. The SDK uses https://api.orbibrowser.com by default. Only set `ORBI_LICENSE_ORIGIN` for a trusted alternative licensing service (HTTPS origin without a path or trailing slash). The SDK sends your key to that service. The service must match the browser's built-in public key. Only specially configured development builds support unlicensed local tests.
 
 For kernel 159 the SDKs report one of five native license hosts: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, or `win32-x64`. Use a kernel that matches the SDK process architecture. Mixed-architecture launches are not supported. The service decides which exact five-part builds and hosts it accepts. This is independent of the profile's target platform and managed downloads.
 
@@ -31,7 +31,7 @@ A persistent profile ID is a digest of its normalized name. Like the installatio
 
 ## Downloads
 
-Managed launches can fetch a version manifest, a native browser archive and a font catalog or individual font objects. Hosts serving those requests see the connecting IP and requested paths. See [distribution](distribution.md) for locations and local overrides.
+Managed launches can fetch a version manifest, a native browser archive and a font catalog or individual font objects. After launch, the SDK also prefetches missing packs for other platforms in the background unless you set `ORBI_PREFETCH_FONTS=0`. Hosts serving those requests see the connecting IP and requested paths. See [distribution](distribution.md) for locations and local overrides.
 
 ## Network settings and GeoIP (Python and Node.js)
 

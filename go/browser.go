@@ -139,16 +139,6 @@ func LaunchContext(parent context.Context, o Options) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
-	defer cancel()
-	id, secret := nonce(), nonce()
-	listener, err := listen(id)
-	if err != nil {
-		return nil, err
-	}
-	defer listener.Close()
-	stopListening := context.AfterFunc(ctx, func() { listener.Close() })
-	defer stopListening()
 	var dir string
 	temporary := o.Profile == ""
 	if temporary {
@@ -170,6 +160,20 @@ func LaunchContext(parent context.Context, o Options) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
+	// Apply the browser handshake deadline after potentially lengthy downloads.
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
+	defer cancel()
+	id, secret := nonce(), nonce()
+	listener, err := listen(id)
+	if err != nil {
+		return nil, err
+	}
+	defer listener.Close()
+	stopListening := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stopListening()
 	exe := selection.executable
 	original, err := os.Lstat(dir)
 	if err != nil {
@@ -285,6 +289,7 @@ func LaunchContext(parent context.Context, o Options) (*Instance, error) {
 		}
 	}
 	success = true
+	prefetchFonts(selection.platform)
 	return instance, nil
 }
 

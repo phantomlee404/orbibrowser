@@ -1,14 +1,16 @@
-import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { lstat, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { createReadStream, existsSync } from 'node:fs'
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import os from 'node:os'
 import path from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { curl } from './city.js'
 import { defaultTargetPlatform, fontPlatform, TARGET_PLATFORMS } from './environment.js'
+import { cacheGuard } from './guard.js'
+import { Progress, stage } from './progress.js'
 import { errorCode } from './errors.js'
 import type { TargetPlatform } from './types.js'
 
@@ -190,30 +192,6 @@ async function download(url: string, destination: string, maxBytes: number, loca
   }
 }
 
-async function acquireLock(directory: string) {
-  const file = path.join(directory, '.sync-lock')
-  const owner = randomBytes(16).toString('hex')
-  const deadline = performance.now() + 180000
-  for (;;) {
-    try {
-      const handle = await open(file, 'wx', 0o600)
-      await handle.writeFile(owner)
-      await handle.close()
-      return async () => {
-        try { if (await readFile(file, 'utf8') === owner) await unlink(file) } catch {}
-      }
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST') throw error
-      if (performance.now() >= deadline) throw Error('FONT_SYNC_TIMEOUT')
-      const info = await lstat(file).catch(() => null)
-      if (!info) continue
-      if (!info.isFile() || info.isSymbolicLink()) throw Error('INVALID_FONT_ROOT')
-      if (Date.now() - info.mtimeMs > 600000) await unlink(file).catch(() => {})
-      else await delay(100)
-    }
-  }
-}
-
 async function ensureDirectory(directory: string, mode = 0o700) {
   await mkdir(directory, { recursive: true, mode })
   const info = await lstat(directory)
@@ -227,7 +205,13 @@ async function removeFileIfPresent(file: string) {
   await unlink(file)
 }
 
-export async function syncFonts({ platform = defaultTargetPlatform(), root = fontRoot() }: FontOptions = {}) {
+export async function syncFonts(options: FontOptions = {}) {
+  const result = await syncPack(options, false)
+  if (!result) throw Error('FONT_SYNC_TIMEOUT')
+  return result
+}
+
+async function syncPack({ platform = defaultTargetPlatform(), root = fontRoot() }: FontOptions, background: boolean) {
   if (!TARGET_PLATFORMS.includes(platform)) throw TypeError('INVALID_TARGET_PLATFORM')
   const folder = fontPlatform(platform)
   if (!path.isAbsolute(root) || root.split(/[\\/]/).includes('..')) throw Error('INVALID_FONT_ROOT')
@@ -236,83 +220,142 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
   await ensureDirectory(directory)
   const { origin, local } = baseUrl()
   const catalogUrl = `${origin}/fonts/${folder}/catalog`
-  const unlock = await acquireLock(directory)
-  try {
-    const catalogPath = path.join(directory, 'catalog')
-    const catalogTemp = path.join(directory, `.catalog.${randomBytes(8).toString('hex')}.download`)
-    let fetched
+  const catalogPath = path.join(directory, 'catalog')
+  const label = { macos: 'macOS', windows: 'Windows', android: 'Android' }[platform] + ' fonts'
+  const guard = path.join(directory, '.sync.guard')
+  const checkFirst = !background && existsSync(catalogPath)
+  // Drop the reader before taking the writer, then recheck the current catalog.
+  for (const shared of checkFirst ? [true, false] : [false]) {
+    const lock = await cacheGuard(guard, label, { background, shared })
+    if (!lock) return
     try {
-      await removeFileIfPresent(catalogTemp)
-      await download(catalogUrl, catalogTemp, MAX_CATALOG_COMPRESSED, local, 30)
-      const bytes = await readFile(catalogTemp)
-      fetched = { bytes, catalog: parseCatalog(bytes) }
-    } catch (error) {
-      await removeFileIfPresent(catalogTemp).catch(() => {})
-      if (error instanceof Error && error.message === 'INVALID_FONT_CATALOG') throw error
-      const localCatalog = await readLocalCatalog(catalogPath)
-      if (localCatalog && await catalogFilesMatch(directory, localCatalog)) {
-        return { updated: false, offline: true, version: localCatalog.version, files: localCatalog.files.length, downloaded: 0 }
-      }
-      throw Error('FONT_CATALOG_UNAVAILABLE')
-    } finally {
-      await removeFileIfPresent(catalogTemp).catch(() => {})
-    }
-    const previousBytes = await readFile(catalogPath).catch(() => null)
-    const oldCatalog = previousBytes ? await readLocalCatalog(catalogPath) : null
-    const pending = []
-    for (const entry of fetched.catalog.files) {
-      if (await matchesFile(path.join(directory, entry.name), entry)) continue
-      const target = path.join(directory, entry.name)
-      const temp = `${target}.new`
-      await removeFileIfPresent(temp)
-      await download(`${origin}/fonts/${folder}/objects/${entry.sha256}`, temp,
-        entry.sizeBytes, local, 120)
-      const info = await lstat(temp)
-      if (!info.isFile() || info.isSymbolicLink() || info.size !== entry.sizeBytes ||
-          await fileDigest(temp) !== entry.sha256) {
-        await removeFileIfPresent(temp).catch(() => {})
-        throw Error('INVALID_FONT_FILE')
-      }
-      pending.push({ entry, target, temp, old: `${target}.old` })
-    }
-    for (const item of pending) {
-      await removeFileIfPresent(item.old)
-      const exists = await lstat(item.target).catch(missingFile)
-      if (exists) {
-        if (!exists.isFile() || exists.isSymbolicLink()) throw Error('INVALID_FONT_PACK')
-        await rename(item.target, item.old)
-      }
-      await rename(item.temp, item.target)
-    }
-    const sameCatalog = previousBytes && previousBytes.equals(fetched.bytes)
-    if (!sameCatalog) {
-      const tempCatalog = path.join(directory, `.catalog.${randomBytes(8).toString('hex')}.tmp`)
+      if (background && existsSync(catalogPath)) return
+      const catalogTemp = path.join(directory, `.catalog.${randomBytes(8).toString('hex')}.download`)
+      let fetched
       try {
-        await writeFile(tempCatalog, fetched.bytes, { mode: 0o600, flag: 'wx' })
-        await rename(tempCatalog, catalogPath)
+        await removeFileIfPresent(catalogTemp)
+        await download(catalogUrl, catalogTemp, MAX_CATALOG_COMPRESSED, local, 30)
+        const bytes = await readFile(catalogTemp)
+        fetched = { bytes, catalog: parseCatalog(bytes) }
       } catch (error) {
-        await unlink(tempCatalog).catch(() => {})
-        throw error
+        await removeFileIfPresent(catalogTemp).catch(() => {})
+        if (error instanceof Error && error.message === 'INVALID_FONT_CATALOG') throw error
+        const localCatalog = await readLocalCatalog(catalogPath)
+        if (localCatalog && await catalogFilesMatch(directory, localCatalog)) {
+          return { updated: false, offline: true, version: localCatalog.version, files: localCatalog.files.length, downloaded: 0 }
+        }
+        throw Error('FONT_CATALOG_UNAVAILABLE')
+      } finally {
+        await removeFileIfPresent(catalogTemp).catch(() => {})
       }
-    }
-    for (const item of pending) await removeFileIfPresent(item.old)
-    if (oldCatalog) {
-      const current = new Set(fetched.catalog.files.map(entry => entry.name.toLowerCase()))
-      for (const old of oldCatalog.files) {
-        if (current.has(old.name.toLowerCase())) continue
-        await removeFileIfPresent(path.join(directory, old.name))
-        await removeFileIfPresent(path.join(directory, `${old.name}.new`))
-        await removeFileIfPresent(path.join(directory, `${old.name}.old`))
+      const previousBytes = await readFile(catalogPath).catch(() => null)
+      if (shared) {
+        if (previousBytes?.equals(fetched.bytes) && await catalogFilesMatch(directory, fetched.catalog)) {
+          return { updated: false, offline: false, version: fetched.catalog.version,
+            files: fetched.catalog.files.length, downloaded: 0 }
+        }
+        continue
       }
+      const oldCatalog = previousBytes ? await readLocalCatalog(catalogPath) : null
+      const missing = []
+      for (const entry of fetched.catalog.files) {
+        if (!await matchesFile(path.join(directory, entry.name), entry)) missing.push(entry)
+      }
+      const progress = new Progress(label, missing.reduce((total, entry) => total + entry.sizeBytes, 0),
+        lock.publish, background)
+      const pending = []
+      for (const entry of missing) {
+        const target = path.join(directory, entry.name)
+        const temp = `${target}.new`
+        await removeFileIfPresent(temp)
+        // An orphaned curl must never write into the next installer's staging file.
+        const partial = path.join(directory, `.font.${randomBytes(8).toString('hex')}.download`)
+        const transfer = () => download(`${origin}/fonts/${folder}/objects/${entry.sha256}`, partial,
+          entry.sizeBytes, local, 120)
+        try {
+          await progress.track(partial, entry.sizeBytes, transfer)
+          await rename(partial, temp)
+        } catch (error) {
+          await unlink(partial).catch(() => {})
+          throw error
+        }
+        const info = await lstat(temp)
+        if (!info.isFile() || info.isSymbolicLink() || info.size !== entry.sizeBytes ||
+            await fileDigest(temp) !== entry.sha256) {
+          await removeFileIfPresent(temp).catch(() => {})
+          throw Error('INVALID_FONT_FILE')
+        }
+        pending.push({ entry, target, temp, old: `${target}.old` })
+      }
+      if (missing.length && !background) stage(`Installing verified ${label}`)
+      for (const item of pending) {
+        await removeFileIfPresent(item.old)
+        const exists = await lstat(item.target).catch(missingFile)
+        if (exists) {
+          if (!exists.isFile() || exists.isSymbolicLink()) throw Error('INVALID_FONT_PACK')
+          await rename(item.target, item.old)
+        }
+        await rename(item.temp, item.target)
+      }
+      const sameCatalog = previousBytes && previousBytes.equals(fetched.bytes)
+      if (!sameCatalog) {
+        const tempCatalog = path.join(directory, `.catalog.${randomBytes(8).toString('hex')}.tmp`)
+        try {
+          await writeFile(tempCatalog, fetched.bytes, { mode: 0o600, flag: 'wx' })
+          await rename(tempCatalog, catalogPath)
+        } catch (error) {
+          await unlink(tempCatalog).catch(() => {})
+          throw error
+        }
+      }
+      for (const item of pending) await removeFileIfPresent(item.old)
+      if (oldCatalog) {
+        const current = new Set(fetched.catalog.files.map(entry => entry.name.toLowerCase()))
+        for (const old of oldCatalog.files) {
+          if (current.has(old.name.toLowerCase())) continue
+          await removeFileIfPresent(path.join(directory, old.name))
+          await removeFileIfPresent(path.join(directory, `${old.name}.new`))
+          await removeFileIfPresent(path.join(directory, `${old.name}.old`))
+        }
+      }
+      if (missing.length && !background) stage(`${label} ready`)
+      return {
+        updated: pending.length > 0 || !sameCatalog,
+        offline: false,
+        version: fetched.catalog.version,
+        files: fetched.catalog.files.length,
+        downloaded: pending.length
+      }
+    } finally {
+      await lock.release()
     }
-    return {
-      updated: pending.length > 0 || !sameCatalog,
-      offline: false,
-      version: fetched.catalog.version,
-      files: fetched.catalog.files.length,
-      downloaded: pending.length
+  }
+  return undefined
+}
+
+const self = fileURLToPath(import.meta.url)
+
+export function prefetchFonts(active: TargetPlatform) {
+  if (process.env.ORBI_PREFETCH_FONTS === '0') return
+  try {
+    const root = fontRoot()
+    const targets = TARGET_PLATFORMS.filter(p =>
+      p !== active && !existsSync(path.join(root, fontPlatform(p), 'catalog')))
+    if (!targets.length) return
+    const env = Object.fromEntries(Object.entries(process.env)
+      .filter(([key]) => key.toUpperCase() !== 'ORBI_LICENSE_KEY'))
+    const child = spawn(process.execPath, [self, '--prefetch', ...targets], {
+      env, stdio: 'ignore', detached: true, windowsHide: true
+    })
+    child.once('error', () => {})
+    child.unref()
+  } catch { /* Optional cache warming must not fail an active session. */ }
+}
+
+if (process.argv[1] === self && process.argv[2] === '--prefetch') {
+  for (const platform of TARGET_PLATFORMS) {
+    if (process.argv.slice(3).includes(platform)) {
+      try { await syncPack({ platform }, true) } catch { /* Retry on demand. */ }
     }
-  } finally {
-    await unlock()
   }
 }

@@ -97,57 +97,42 @@ func kernelDirName(host string, item releaseItem) string {
 	return host + "-" + item.Version + "-" + item.SHA256[:16]
 }
 
-// acquireKernelLock uses the same nonempty directory marker protocol as the
-// JavaScript and Python installers so all three SDKs share one cache safely.
-func acquireKernelLock(kernels, dir string) (func(), error) {
+// Respect pending installs from older SDKs; native locks never expire by age.
+func waitLegacyKernel(dir string) error {
 	lock := dir + ".install-lock"
-	marker := nonce()
-	pending, err := os.MkdirTemp(kernels, ".pending-")
-	if err != nil {
-		return nil, errors.New("INVALID_KERNEL_CACHE")
-	}
-	cleanupPending := func() { _ = os.RemoveAll(pending) }
-	if err := os.WriteFile(filepath.Join(pending, marker), nil, 0600); err != nil {
-		cleanupPending()
-		return nil, errors.New("INVALID_KERNEL_CACHE")
-	}
 	deadline := time.Now().Add(930 * time.Second)
 	for {
-		if _, err := os.Lstat(dir); err == nil {
-			cleanupPending()
-			return func() {}, nil
+		info, err := os.Lstat(lock)
+		if os.IsNotExist(err) {
+			return nil
 		}
-		info, lockErr := os.Lstat(lock)
-		if os.IsNotExist(lockErr) {
-			now := time.Now()
-			_ = os.Chtimes(pending, now, now)
-			if err := os.Rename(pending, lock); err == nil {
-				return func() {
-					_ = os.Remove(filepath.Join(lock, marker))
-					_ = os.Remove(lock)
-				}, nil
-			}
+		if err != nil || !info.IsDir() {
+			return errors.New("INVALID_KERNEL_CACHE")
 		}
 		if time.Now().After(deadline) {
-			cleanupPending()
-			return nil, errors.New("KERNEL_INSTALL_TIMEOUT")
+			return errors.New("KERNEL_INSTALL_TIMEOUT")
 		}
-		info, lockErr = os.Lstat(lock)
-		if lockErr == nil {
-			if !info.IsDir() {
-				cleanupPending()
-				return nil, errors.New("INVALID_KERNEL_CACHE")
+		if time.Since(info.ModTime()) > 15*time.Minute {
+			entries, err := os.ReadDir(lock)
+			if os.IsNotExist(err) {
+				continue
 			}
-			if time.Since(info.ModTime()) > 15*time.Minute {
-				entries, err := os.ReadDir(lock)
-				if err == nil && len(entries) == 1 && validHexLower(entries[0].Name(), 32) {
-					_ = os.Remove(filepath.Join(lock, entries[0].Name()))
-					_ = os.Remove(lock)
-				} else if len(entries) > 1 || (len(entries) == 1 && !validHexLower(entries[0].Name(), 32)) {
-					cleanupPending()
-					return nil, errors.New("INVALID_KERNEL_CACHE")
+			if err != nil || len(entries) > 1 || (len(entries) == 1 && !validHexLower(entries[0].Name(), 32)) {
+				return errors.New("INVALID_KERNEL_CACHE")
+			}
+			current, err := os.Lstat(lock)
+			if err != nil || !os.SameFile(info, current) || !current.ModTime().Equal(info.ModTime()) {
+				continue
+			}
+			if len(entries) == 1 {
+				if err := os.Remove(filepath.Join(lock, entries[0].Name())); err != nil && !os.IsNotExist(err) {
+					return err
 				}
 			}
+			if err := os.Remove(lock); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
@@ -200,7 +185,7 @@ func cleanupKernels(kernels, protectedName string) {
 	}
 }
 
-func downloadKernelArchive(item releaseItem, destination string) error {
+func downloadKernelArchive(item releaseItem, destination string, progress *downloadProgress) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.URL, nil)
@@ -220,11 +205,12 @@ func downloadKernelArchive(item releaseItem, destination string) error {
 	if err != nil {
 		return errors.New("KERNEL_DOWNLOAD_FAILED")
 	}
-	written, copyErr := io.Copy(file, io.LimitReader(resp.Body, item.Bytes+1))
+	written, copyErr := io.Copy(file, progress.reader(io.LimitReader(resp.Body, item.Bytes+1)))
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil || written != item.Bytes {
 		return errors.New("INVALID_KERNEL_ARCHIVE")
 	}
+	stage("Verifying kernel archive")
 	digest, err := digestFile(destination)
 	if err != nil || digest != item.SHA256 {
 		return errors.New("INVALID_KERNEL_ARCHIVE")
@@ -353,11 +339,15 @@ func installKernelItem(item releaseItem) (string, error) {
 		cleanupKernels(kernels, name)
 		return exe, nil
 	}
-	release, err := acquireKernelLock(kernels, dir)
+	label := "kernel " + item.Version + " (" + host + ")"
+	guard, err := acquireGuard(filepath.Join(filepath.Dir(kernels), "."+name+".guard"), label, false, false, true)
 	if err != nil {
 		return "", err
 	}
-	defer release()
+	defer guard.release()
+	if err := waitLegacyKernel(dir); err != nil {
+		return "", err
+	}
 	if _, err := os.Lstat(dir); err == nil {
 		exe, err := kernelExecutable(dir, item)
 		if err != nil {
@@ -373,9 +363,12 @@ func installKernelItem(item releaseItem) (string, error) {
 	defer os.RemoveAll(staging)
 	archive := filepath.Join(staging, "kernel.zip")
 	bundle := filepath.Join(staging, "bundle")
-	if err := downloadKernelArchive(item, archive); err != nil {
+	progress := newProgress(label, item.Bytes, guard, false)
+	defer progress.closeLine()
+	if err := downloadKernelArchive(item, archive, progress); err != nil {
 		return "", err
 	}
+	stage("Extracting kernel")
 	if err := extractKernelArchive(archive, bundle, item.Executable); err != nil {
 		return "", err
 	}
@@ -392,6 +385,7 @@ func installKernelItem(item releaseItem) (string, error) {
 		return "", err
 	}
 	cleanupKernels(kernels, name)
+	stage("Kernel ready")
 	return exe, nil
 }
 

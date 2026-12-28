@@ -15,7 +15,7 @@ The three examples below opened `https://example.com` on **OrbiBrowser 159 · ma
 [See what was tested on each platform](docs/verification.md). These are browser integration checks, not production service benchmarks.
 
 > [!TIP]
-> **[Get a free API key →](https://orbibrowser.com/)** · Set `ORBI_LICENSE_KEY` in the environment that runs your app. Set `ORBI_LICENSE_ORIGIN` to `https://api.orbibrowser.com`. Keep the key out of source control.
+> **[Get a free API key →](https://orbibrowser.com/)** · Set `ORBI_LICENSE_KEY` in the environment that runs your app. Keep the key out of source control.
 
 ## Print a page title
 

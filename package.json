@@ -46,5 +46,8 @@
     "test:types": "tsc -p tests/tsconfig.json",
     "test": "npm run build && npm run test:types && node --test tests/*.test.mjs",
     "orbi": "node ./dist/cli/index.js"
+  },
+  "dependencies": {
+    "fs-native-extensions": "1.6.0"
   }
 }

@@ -217,7 +217,7 @@ func fontHTTPClient(local bool) *http.Client {
 	}
 }
 
-func downloadFontFile(rawURL, destination string, maxBytes int64, local bool, timeout time.Duration) error {
+func downloadFontFile(rawURL, destination string, maxBytes int64, local bool, timeout time.Duration, progress *downloadProgress) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -238,7 +238,7 @@ func downloadFontFile(rawURL, destination string, maxBytes int64, local bool, ti
 	if err != nil {
 		return errors.New("FONT_DOWNLOAD_FAILED")
 	}
-	written, copyErr := io.Copy(file, io.LimitReader(resp.Body, maxBytes+1))
+	written, copyErr := io.Copy(file, progress.reader(io.LimitReader(resp.Body, maxBytes+1)))
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil || written > maxBytes {
 		os.Remove(destination)
@@ -308,50 +308,43 @@ func removeRegularFile(path string) error {
 	return os.Remove(path)
 }
 
-type fontLock struct {
-	file  string
-	owner string
-}
-
-func acquireFontLock(directory string) (*fontLock, error) {
-	lock := &fontLock{file: filepath.Join(directory, ".sync-lock"), owner: nonce()}
-	deadline := time.Now().Add(180 * time.Second)
-	for {
-		file, err := os.OpenFile(lock.file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err == nil {
-			_, _ = file.WriteString(lock.owner)
-			_ = file.Close()
-			return lock, nil
-		}
-		if !os.IsExist(err) {
-			return nil, err
-		}
-		if time.Now().After(deadline) {
-			return nil, errors.New("FONT_SYNC_TIMEOUT")
-		}
-		info, statErr := os.Lstat(lock.file)
-		if os.IsNotExist(statErr) {
-			continue
-		}
-		if statErr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("INVALID_FONT_ROOT")
-		}
-		if time.Since(info.ModTime()) > 10*time.Minute {
-			_ = os.Remove(lock.file)
-		} else {
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-}
-
-func (lock *fontLock) release() {
-	data, err := os.ReadFile(lock.file)
-	if err == nil && string(data) == lock.owner {
-		_ = os.Remove(lock.file)
-	}
-}
-
 func syncFonts(platform string) (fontSyncResult, error) {
+	root, err := validFontRoot()
+	if err != nil {
+		return fontSyncResult{}, err
+	}
+	origin, local, err := fontBaseURL()
+	if err != nil {
+		return fontSyncResult{}, err
+	}
+	return syncPack(platform, root, origin, local, false)
+}
+
+func prefetchFonts(active string) {
+	if os.Getenv("ORBI_PREFETCH_FONTS") == "0" {
+		return
+	}
+	root, err := validFontRoot()
+	if err != nil {
+		return
+	}
+	origin, local, err := fontBaseURL()
+	if err != nil {
+		return
+	}
+	go func() {
+		for _, platform := range []string{"windows", "macos", "android"} {
+			if platform == active {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(root, fontPlatform(platform), "catalog")); os.IsNotExist(err) {
+				_, _ = syncPack(platform, root, origin, local, true)
+			}
+		}
+	}()
+}
+
+func syncPack(platform, root, origin string, local, background bool) (fontSyncResult, error) {
 	if platform == "" {
 		platform = defaultTargetPlatform()
 	}
@@ -359,28 +352,41 @@ func syncFonts(platform string) (fontSyncResult, error) {
 		return fontSyncResult{}, errors.New("INVALID_TARGET_PLATFORM")
 	}
 	folder := fontPlatform(platform)
-	root, err := validFontRoot()
-	if err != nil {
-		return fontSyncResult{}, err
-	}
-	if err = ensurePrivateDirectory(root); err != nil {
+	if err := ensurePrivateDirectory(root); err != nil {
 		return fontSyncResult{}, err
 	}
 	directory := filepath.Join(root, folder)
-	if err = ensurePrivateDirectory(directory); err != nil {
+	if err := ensurePrivateDirectory(directory); err != nil {
 		return fontSyncResult{}, err
 	}
-	origin, local, err := fontBaseURL()
-	if err != nil {
-		return fontSyncResult{}, err
+	label := map[string]string{"macos": "macOS", "android": "Android", "windows": "Windows"}[platform] + " fonts"
+	guardPath := filepath.Join(directory, ".sync.guard")
+	catalogPath := filepath.Join(directory, "catalog")
+	url := origin + "/fonts/" + folder
+	if _, err := os.Lstat(catalogPath); !background && err == nil {
+		result, err := syncGuardedPack(guardPath, directory, url, label, local, true, false)
+		if err != errNeedsWriter {
+			return result, err
+		}
 	}
-	lock, err := acquireFontLock(directory)
-	if err != nil {
+	// Drop the shared reader before reacquiring and rechecking as a writer.
+	return syncGuardedPack(guardPath, directory, url, label, local, false, background)
+}
+
+var errNeedsWriter = errors.New("font pack requires a writer")
+
+func syncGuardedPack(guardPath, directory, url, label string, local, shared, background bool) (fontSyncResult, error) {
+	lock, err := acquireGuard(guardPath, label, shared, background, false)
+	if err != nil || lock == nil {
 		return fontSyncResult{}, err
 	}
 	defer lock.release()
-
 	catalogPath := filepath.Join(directory, "catalog")
+	if background {
+		if _, err := os.Lstat(catalogPath); !os.IsNotExist(err) {
+			return fontSyncResult{}, nil
+		}
+	}
 	downloadPath := filepath.Join(directory, ".catalog."+nonce()+".download")
 	defer os.Remove(downloadPath)
 	if err := removeRegularFile(downloadPath); err != nil {
@@ -389,8 +395,8 @@ func syncFonts(platform string) (fontSyncResult, error) {
 	var fetchedBytes []byte
 	var fetchedVersion int
 	var fetchedFiles []fontEntry
-	fetchErr := downloadFontFile(origin+"/fonts/"+folder+"/catalog", downloadPath,
-		maxCatalogCompressed, local, 30*time.Second)
+	fetchErr := downloadFontFile(url+"/catalog", downloadPath,
+		maxCatalogCompressed, local, 30*time.Second, nil)
 	if fetchErr == nil {
 		fetchedBytes, fetchErr = os.ReadFile(downloadPath)
 	}
@@ -409,31 +415,45 @@ func syncFonts(platform string) (fontSyncResult, error) {
 	}
 	_ = os.Remove(downloadPath)
 	previousBytes, previousErr := os.ReadFile(catalogPath)
-	var oldVersion int
+	if shared {
+		if previousErr == nil && bytes.Equal(previousBytes, fetchedBytes) && catalogMatches(directory, fetchedFiles) {
+			return fontSyncResult{Version: fetchedVersion, Files: len(fetchedFiles)}, nil
+		}
+		return fontSyncResult{}, errNeedsWriter
+	}
 	var oldFiles []fontEntry
 	oldOK := false
 	if previousErr == nil {
-		if v, f, ok := readLocalCatalog(catalogPath); ok {
-			oldVersion, oldFiles, oldOK = v, f, true
-			_ = oldVersion
+		if _, f, ok := readLocalCatalog(catalogPath); ok {
+			oldFiles, oldOK = f, true
 		}
 	}
 	type pendingFile struct {
 		entry             fontEntry
 		target, temp, old string
 	}
-	var pending []pendingFile
+	var missing []fontEntry
+	var total int64
 	for _, entry := range fetchedFiles {
-		target := filepath.Join(directory, entry.Name)
-		if matchesFontFile(target, entry) {
-			continue
+		if !matchesFontFile(filepath.Join(directory, entry.Name), entry) {
+			missing = append(missing, entry)
+			total += entry.SizeBytes
 		}
+	}
+	var progress *downloadProgress
+	if total > 0 {
+		progress = newProgress(label, total, lock, background)
+		defer progress.closeLine()
+	}
+	var pending []pendingFile
+	for _, entry := range missing {
+		target := filepath.Join(directory, entry.Name)
 		temp := target + ".new"
 		if err := removeRegularFile(temp); err != nil {
 			return fontSyncResult{}, err
 		}
-		url := origin + "/fonts/" + folder + "/objects/" + entry.SHA256
-		if err := downloadFontFile(url, temp, entry.SizeBytes, local, 120*time.Second); err != nil {
+		objectURL := url + "/objects/" + entry.SHA256
+		if err := downloadFontFile(objectURL, temp, entry.SizeBytes, local, 120*time.Second, progress); err != nil {
 			_ = os.Remove(temp)
 			return fontSyncResult{}, err
 		}
@@ -448,6 +468,9 @@ func syncFonts(platform string) (fontSyncResult, error) {
 			return fontSyncResult{}, errors.New("INVALID_FONT_FILE")
 		}
 		pending = append(pending, pendingFile{entry, target, temp, target + ".old"})
+	}
+	if progress != nil && !background {
+		stage("Installing verified " + label)
 	}
 	for _, item := range pending {
 		if err := removeRegularFile(item.old); err != nil {
@@ -506,6 +529,9 @@ func syncFonts(platform string) (fontSyncResult, error) {
 			_ = removeRegularFile(path + ".new")
 			_ = removeRegularFile(path + ".old")
 		}
+	}
+	if progress != nil && !background {
+		stage(label + " ready")
 	}
 	return fontSyncResult{
 		Updated: len(pending) > 0 || !sameCatalog, Offline: false,

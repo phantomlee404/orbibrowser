@@ -46,7 +46,7 @@ def license_options(key, route, proxy_config):
         return None
     if not key or not re.fullmatch(r"orbi_[a-f0-9]{64}", key):
         raise ValueError("INVALID_LICENSE")
-    origin = os.environ.get("ORBI_LICENSE_ORIGIN", "")
+    origin = os.environ.get("ORBI_LICENSE_ORIGIN", "https://api.orbibrowser.com")
     local = re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}", origin)
     if (not (local or re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[1-9][0-9]{0,4})?", origin))
             or (origin.count(":") == 2 and int(origin.rsplit(":", 1)[1]) > 65535)):

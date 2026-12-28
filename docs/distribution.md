@@ -32,15 +32,29 @@ Use `release_channel="preview"`, `releaseChannel: 'preview'` or `ReleaseChannel:
 
 The SDK checks the ZIP size and SHA-256, extracts to a temporary directory and verifies the main executable's path, permissions and SHA-256 before publishing the directory atomically. Linux requires `/usr/bin/curl` for Node.js and Python and `/usr/bin/unzip` for Node.js. Mac extraction uses `ditto` to preserve app framework links. All three SDKs recheck the main executable on reuse.
 
-Cache location: `kernels/` under `ORBI_CACHE_ROOT`, or under `~/Library/Caches/OrbiBrowser` on macOS, `%LOCALAPPDATA%\OrbiBrowser\Cache` on Windows, or `$XDG_CACHE_HOME/OrbiBrowser` (default `~/.cache/OrbiBrowser`) on Linux. Installers normally retain the newest two patches per major plus the build being installed. Concurrent installs of one bundle share a lock. Downloads time out after 600 seconds. An abandoned lock can be reclaimed after 15 minutes.
+Cache location: `kernels/` under `ORBI_CACHE_ROOT`, or under `~/Library/Caches/OrbiBrowser` on macOS, `%LOCALAPPDATA%\OrbiBrowser\Cache` on Windows, or `$XDG_CACHE_HOME/OrbiBrowser` (default `~/.cache/OrbiBrowser`) on Linux. Installers normally retain the newest two patches per major plus the build being installed. An installed bundle is verified without taking the download lock. On a cache miss, one process downloads the bundle while the others wait and recheck it. Kernel downloads time out after 600 seconds.
 
 A trusted absolute `ORBI_RELEASE_MANIFEST` file takes precedence over the CDN and may point to alternate HTTPS archives or loopback HTTP fixtures. Treat it as executable input. Online manifests must use the exact versioned HTTPS paths above. Redirects are not followed. A network outage or HTTP 4xx/5xx can use a nonempty bundled manifest; malformed or empty online manifests never fall back. The bundled development manifests are empty. A managed installation requires a published entry or a trusted local manifest.
+
+## Download progress
+
+The SDK reports kernel transfers, verification, extraction and target font downloads on stderr. Progress measures bytes in the missing files, not the entire catalog. Interactive terminals update in place; redirected output uses occasional lines. Catalog checks, cache hits and background work are silent. Foreground callers waiting for the same transfer report occasional shared progress, for example `Shared download: Android fonts 50%`.
 
 ## Managed fonts
 
 Without a managed profile font directory, SDK launches ensure the selected platform catalog and font files exist under `~/.orbibrowser/fonts` (`ORBI_FONT_ROOT` overrides the root for tests). The layout is `fonts/<windows|mac|android>/catalog` (gzip-compressed JSON) plus flat font files. Catalog and font objects download from `https://download.orbibrowser.com/fonts/<platform>/catalog` and `/objects/<sha256>` (`ORBI_FONT_BASE_URL` overrides the origin for staging or loopback tests).
 
-Each launch fetches the latest catalog. Unchanged files are reused; missing or changed files download to `<name>.new`, are checked for exact size and SHA-256, and then replace the old file. Removed entries are deleted after the new catalog is atomically published. `catalog` is written last, so a failed download never exposes a catalog pointing at missing files. A complete local pack remains usable offline; an absent or incomplete pack fails before launching the kernel. The kernel independently loads and verifies `~/.orbibrowser/fonts/<platform>/catalog`.
+Each launch fetches the latest catalog for the resolved target platform, including the saved platform when reopening a profile. Unchanged files are reused; missing or changed files are staged locally, checked for exact size and SHA-256, and then replace the old file. Removed entries are deleted after the new catalog is atomically published. `catalog` is written last, so a failed download never exposes a catalog pointing at missing files. A complete local pack remains usable offline; an absent or incomplete pack fails before launching the kernel. The kernel independently loads and verifies `~/.orbibrowser/fonts/<platform>/catalog`.
+
+After a successful launch, the SDK silently prefetches the other platforms that have no local catalog. This uses additional bandwidth and disk space. Set `ORBI_PREFETCH_FONTS=0` to disable it. Python and Node.js use a one-shot helper that can finish after the script exits. Go uses a goroutine that stops when the application exits. A failed prefetch does not affect the running browser. Selecting that platform later performs the normal full check.
+
+## Concurrent launches and recovery
+
+The Python, Node.js and Go SDKs coordinate by kernel bundle and font platform. When a font catalog exists, foreground launches can verify the pack concurrently under shared read locks. Only a missing or changed pack needs an exclusive writer. The writer rechecks the cache before downloading. Background workers skip busy platforms. Manifest and catalog requests can still occur per launch. Use separate profiles or temporary sessions for concurrent browsers; each running browser needs a license slot.
+
+On local filesystems the OS releases the lock when the owning process exits or the system restarts. The next launch rechecks the cache and downloads incomplete payloads again, not from a byte offset. The presence of a `.guard` file does not indicate ownership. Do not delete it to unlock a cache.
+
+Upgrade all SDKs sharing a cache together. Older SDKs use a different locking scheme. A legacy kernel `.install-lock` directory can still require a wait of up to 15 minutes before reclamation; new installs do not create it.
 
 ## `orbi` CLI and upgrades
 

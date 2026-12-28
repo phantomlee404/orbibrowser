@@ -1,13 +1,11 @@
 """Install only publisher-pinned bundles, using the same cache layout as JS."""
 
-from contextlib import contextmanager
 import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import stat
 import subprocess
@@ -19,6 +17,8 @@ from urllib.parse import urlsplit
 
 from ._city import CURL, FLAGS
 from ._host import HOST, HOST_LABELS
+from ._guard import cache_guard
+from ._progress import Progress, stage
 
 _WIN = os.name == "nt"
 _CDN = "https://download.orbibrowser.com/kernels"
@@ -174,14 +174,9 @@ def _release(lock, marker):
             raise
 
 
-@contextmanager
-def _install_lock(directory, staging):
-    # Same nonempty directory and unique owner marker as typescript/kernel.ts.
+def _wait_legacy(directory):
+    # Only pre-guard SDKs created install directories. Never steal a fresh one.
     lock = directory.with_name(directory.name + ".install-lock")
-    marker = secrets.token_hex(16)
-    pending = staging / "pending"
-    pending.mkdir(mode=0o700)
-    (pending / marker).touch(mode=0o600, exist_ok=False)
     deadline = time.monotonic() + 930
     while not directory.exists() and not directory.is_symlink():
         if time.monotonic() >= deadline:
@@ -189,20 +184,7 @@ def _install_lock(directory, staging):
         try:
             info = _lock_io(lock.lstat)
         except FileNotFoundError:
-            os.utime(pending)
-            try:
-                pending.rename(lock)
-            except OSError as error:
-                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY, errno.EACCES, errno.EPERM):
-                    raise
-                if not lock.exists() and not directory.exists():
-                    raise
-            else:
-                try:
-                    yield
-                finally:
-                    _release(lock, marker)
-                return
+            return
         else:
             if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_reparse_tag", 0):
                 raise RuntimeError("INVALID_KERNEL_CACHE")
@@ -218,7 +200,6 @@ def _install_lock(directory, staging):
                     _release(lock, names[0] if names else None)
                 continue
         time.sleep(.15)
-    yield
 
 
 def select_release(browser_version=None, release_channel="stable"):
@@ -311,53 +292,62 @@ def _install(item):
         result = _check(directory, item)
         _cleanup_kernels(kernels, directory.name)
         return result
-    with tempfile.TemporaryDirectory(dir=kernels, prefix=".install-") as temp, _install_lock(directory, Path(temp)):
+    label = f"kernel {item['version']} ({HOST})"
+    guard = root / f".{directory.name}.guard"
+    with cache_guard(guard, label, kernel=True) as publish:
+        _wait_legacy(directory)
         if directory.is_symlink() or directory.exists():
             result = _check(directory, item)
             _cleanup_kernels(kernels, directory.name)
             return result
-        archive = Path(temp) / "kernel.zip"
-        bundle = Path(temp) / "bundle"
-        bundle.mkdir(mode=0o700)
-        protocols = ["--proto", "=https"]
-        if item["local"]:
-            protocols = ["--noproxy", "*", "--proto", "=http"]
-        # Send possibly signed URLs via a single quoted curl config entry on stdin.
-        config = "url = " + json.dumps(item["url"], ensure_ascii=False) + "\n"
-        try:
-            response = subprocess.run([
-                CURL, "-q", "--silent", "--fail", "--globoff", *protocols, "--max-time", "600",
-                "--max-filesize", str(item["bytes"]), "--output", archive, "--write-out",
-                "%{http_code}", "--config", "-"], input=config.encode(), stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, check=True, creationflags=FLAGS, timeout=605)
-        except (OSError, subprocess.SubprocessError):
-            raise RuntimeError("KERNEL_DOWNLOAD_FAILED") from None
-        if response.stdout != b"200":
-            raise RuntimeError("KERNEL_DOWNLOAD_FAILED")
-        if archive.stat().st_size != item["bytes"] or _digest(archive) != item["sha256"]:
-            raise RuntimeError("INVALID_KERNEL_ARCHIVE")
-        try:
-            if HOST.startswith("linux-"):
-                _unpack_linux(archive, bundle, item["executable"])
-            else:
-                unpack = ([Path(os.environ["SystemRoot"]) / "System32/tar.exe", "-xf", archive, "-C", bundle]
-                          if _WIN else ["/usr/bin/ditto", "-x", "-k", archive, bundle])
-                subprocess.run(unpack, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               creationflags=FLAGS, check=True, timeout=240)
-        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, FileExistsError,
-                EOFError, RuntimeError, ValueError):
-            raise RuntimeError("INVALID_KERNEL_ARCHIVE") from None
-        except (OSError, subprocess.SubprocessError):
-            raise RuntimeError("KERNEL_UNPACK_FAILED") from None
-        _check(bundle, item)
-        try:
-            bundle.rename(directory)
-        except OSError:
-            if not directory.is_dir():
-                raise
-        result = _check(directory, item)
-        _cleanup_kernels(kernels, directory.name)
-        return result
+        with tempfile.TemporaryDirectory(dir=kernels, prefix=".install-") as temp:
+            archive = Path(temp) / "kernel.zip"
+            bundle = Path(temp) / "bundle"
+            bundle.mkdir(mode=0o700)
+            protocols = ["--proto", "=https"]
+            if item["local"]:
+                protocols = ["--noproxy", "*", "--proto", "=http"]
+            # Send possibly signed URLs via a single quoted curl config entry on stdin.
+            config = "url = " + json.dumps(item["url"], ensure_ascii=False) + "\n"
+            progress = Progress(label, item["bytes"], publish)
+            with progress.track(archive, item["bytes"]):
+                try:
+                    response = subprocess.run([
+                        CURL, "-q", "--silent", "--fail", "--globoff", *protocols, "--max-time", "600",
+                        "--max-filesize", str(item["bytes"]), "--output", archive, "--write-out",
+                        "%{http_code}", "--config", "-"], input=config.encode(), stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, check=True, creationflags=FLAGS, timeout=605)
+                except (OSError, subprocess.SubprocessError):
+                    raise RuntimeError("KERNEL_DOWNLOAD_FAILED") from None
+                if response.stdout != b"200":
+                    raise RuntimeError("KERNEL_DOWNLOAD_FAILED")
+            stage("Verifying kernel archive")
+            if archive.stat().st_size != item["bytes"] or _digest(archive) != item["sha256"]:
+                raise RuntimeError("INVALID_KERNEL_ARCHIVE")
+            stage("Extracting kernel")
+            try:
+                if HOST.startswith("linux-"):
+                    _unpack_linux(archive, bundle, item["executable"])
+                else:
+                    unpack = ([Path(os.environ["SystemRoot"]) / "System32/tar.exe", "-xf", archive, "-C", bundle]
+                              if _WIN else ["/usr/bin/ditto", "-x", "-k", archive, bundle])
+                    subprocess.run(unpack, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   creationflags=FLAGS, check=True, timeout=240)
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, FileExistsError,
+                    EOFError, RuntimeError, ValueError):
+                raise RuntimeError("INVALID_KERNEL_ARCHIVE") from None
+            except (OSError, subprocess.SubprocessError):
+                raise RuntimeError("KERNEL_UNPACK_FAILED") from None
+            _check(bundle, item)
+            try:
+                bundle.rename(directory)
+            except OSError:
+                if not directory.is_dir():
+                    raise
+            result = _check(directory, item)
+            _cleanup_kernels(kernels, directory.name)
+            stage("Kernel ready")
+            return result
 
 
 def executable(selection, *, release=None):

@@ -59,7 +59,7 @@ jobs:
           npm pack --ignore-scripts --pack-destination "$consumer"
           cd "$consumer"
           npm init -y >/dev/null
-          npm install --offline --ignore-scripts --omit=optional --no-audit ./orbibrowser-*.tgz
+          npm install --prefer-offline --ignore-scripts --omit=optional --no-audit ./orbibrowser-*.tgz
           node --input-type=module -e "import { launch, connect, installKernel } from 'orbibrowser'"
           ./node_modules/.bin/orbi --help
           ./node_modules/.bin/orbi list

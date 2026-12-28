@@ -2,6 +2,7 @@ import type { BrowserInstance, LaunchOptions } from './types.js'
 import { prepareLaunch } from './prepare.js'
 import { persistent } from './profile.js'
 import { startCDP } from './cdp.js'
+import { prefetchFonts } from './fonts.js'
 import { prepareRuntime } from './runtime.js'
 
 export type * from './types.js'
@@ -15,5 +16,7 @@ export async function launch({ profile, detached = false, ...options }: LaunchOp
   if (profile !== undefined) await persistent(prepared, profile)
   const ready = await prepareRuntime(prepared)
   if (detached) ready.request.detached = true
-  return startCDP(ready.executable, ready)
+  const instance = await startCDP(ready.executable, ready)
+  prefetchFonts(ready.targetPlatform)
+  return instance
 }

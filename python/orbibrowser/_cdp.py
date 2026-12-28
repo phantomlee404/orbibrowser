@@ -16,6 +16,7 @@ import time
 
 from . import _cleanup
 from ._channel import launch_handle, sync_channel
+from ._fonts import prefetch_fonts
 from ._profile import profile_path
 
 
@@ -276,6 +277,7 @@ def start_cdp(executable, prepared):
             _control(*target, urls=prepared["startupUrls"])
         if detached:
             instance._detached = target
+        prefetch_fonts(prepared["target_platform"])
         return instance
     except BaseException:
         if detached and instance._process and instance._process.poll() is None:

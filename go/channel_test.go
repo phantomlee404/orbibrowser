@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -29,6 +30,22 @@ func TestLaunchHost(t *testing.T) {
 		if got := launchHost(tc.platform, tc.arch); got != tc.want {
 			t.Errorf("launchHost(%q, %q) = %q, want %q", tc.platform, tc.arch, got, tc.want)
 		}
+	}
+}
+
+func TestDefaultLicenseOrigin(t *testing.T) {
+	t.Setenv("ORBI_PROFILE_ROOT", filepath.Join(t.TempDir(), "profiles"))
+	t.Setenv("ORBI_LICENSE_KEY", "orbi_"+strings.Repeat("c", 64))
+	t.Setenv("ORBI_LICENSE_ORIGIN", "")
+	if _, err := license(); err == nil || err.Error() != "INVALID_LICENSE_ORIGIN" {
+		t.Fatal(err)
+	}
+	if err := os.Unsetenv("ORBI_LICENSE_ORIGIN"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := license()
+	if err != nil || a.origin != "https://api.orbibrowser.com" {
+		t.Fatal("wrong default origin", err)
 	}
 }
 
