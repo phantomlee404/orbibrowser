@@ -76,7 +76,7 @@ jobs:
           python -m pip install "$GITHUB_WORKSPACE"/packages/pypi/*.whl
           python -I -c 'from orbibrowser import launch, connect, install_kernel'
           npm init -y >/dev/null
-          npm install --offline --ignore-scripts --omit=optional --no-audit "$GITHUB_WORKSPACE"/packages/npm/*.tgz
+          npm install --prefer-offline --ignore-scripts --omit=optional --no-audit "$GITHUB_WORKSPACE"/packages/npm/*.tgz
           node --input-type=module -e "import { launch, connect, installKernel } from 'orbibrowser'"
           ./node_modules/.bin/orbi --help
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
