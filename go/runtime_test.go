@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -235,31 +236,61 @@ func TestInstallKernelAndRetention(t *testing.T) {
 	}
 }
 
-func TestBackgroundPackLease(t *testing.T) {
-	dir := t.TempDir()
-	owner, err := acquireFontLock(dir, true)
-	if err != nil || owner == nil {
-		t.Fatal(err)
+func TestCacheGuardReadersAndWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".sync.guard")
+	get := func(shared bool) *cacheGuard {
+		lock, err := acquireGuard(path, "fixture", shared, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lock
 	}
-	defer owner.release()
-	stop := owner.heartbeat()
-	if next, e := acquireFontLock(dir, true); e != nil || next != nil {
-		stop()
-		t.Fatal("busy prefetch should skip")
+	a, b := get(true), get(true)
+	if a == nil || b == nil || get(false) != nil {
+		t.Fatal("expected concurrent readers and no writer")
 	}
-	stop()
-	old := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(owner.file, old, old); err != nil {
-		t.Fatal(err)
+	a.release()
+	if get(false) != nil {
+		t.Fatal("lost second reader")
 	}
-	next, err := acquireFontLock(dir, true)
-	if err != nil || next == nil {
-		t.Fatal("abandoned prefetch not reclaimed", err)
+	b.release()
+	writer := get(false)
+	if writer == nil || get(false) != nil || get(true) != nil {
+		t.Fatal("expected exclusive writer")
 	}
-	defer next.release()
-	owner.release()
-	if err := next.refresh(); err != nil {
-		t.Fatal("late release affected successor", err)
+	writer.publish(51)
+	writer.release()
+	next := get(false)
+	if next == nil {
+		t.Fatal("could not take over released guard")
+	}
+	next.release()
+}
+
+func TestCacheGuardOwnerExit(t *testing.T) {
+	const key = "ORBI_TEST_GUARD_PATH"
+	if path := os.Getenv(key); path != "" {
+		lock, err := acquireGuard(path, "fixture", false, true, false)
+		if err != nil || lock == nil {
+			t.Fatal("could not take fixture lock", err)
+		}
+		lock.publish(51)
+		os.Exit(23) // Do not release or reset progress.
+	}
+	path := filepath.Join(t.TempDir(), ".sync.guard")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCacheGuardOwnerExit$")
+	cmd.Env = append(os.Environ(), key+"="+path)
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 23 {
+		t.Fatal("unexpected guard helper exit", err)
+	}
+	lock, err := acquireGuard(path, "fixture", false, true, false)
+	if err != nil || lock == nil {
+		t.Fatal("writer blocked after owner exit", err)
+	}
+	defer lock.release()
+	var data [1]byte
+	if _, err := lock.file.ReadAt(data[:], 1); err != nil || data[0] != 0 {
+		t.Fatal("stale progress after takeover", err)
 	}
 }
 
@@ -286,8 +317,8 @@ func TestPrefetchOtherPlatforms(t *testing.T) {
 	for _, folder := range []string{"windows", "mac"} {
 		dir := filepath.Join(root, folder)
 		for {
-			_, e := os.Stat(filepath.Join(dir, ".sync-lock"))
-			if os.IsNotExist(e) && matchesFontFile(filepath.Join(dir, entry.Name), entry) {
+			_, e := os.Stat(filepath.Join(dir, "catalog"))
+			if e == nil && matchesFontFile(filepath.Join(dir, entry.Name), entry) {
 				break
 			}
 			if time.Now().After(deadline) {

@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { curl } from './city.js'
+import { cacheGuard } from './guard.js'
 import { Progress, stage } from './progress.js'
 import { errorCode } from './errors.js'
 import { host } from './host.js'
@@ -60,29 +61,15 @@ async function release(lock: string, marker?: string) {
   }
 }
 
-async function acquire(dir: string, staging: string) {
+// Only pre-guard installers create these markers.
+async function waitLegacy(dir: string) {
   const lock = dir + '.install-lock'
-  const marker = randomBytes(16).toString('hex')
-  const pending = path.join(staging, 'pending')
-  await mkdir(pending, { mode: 0o700 })
-  await writeFile(path.join(pending, marker), '', { mode: 0o600, flag: 'wx' })
   const deadline = performance.now() + 930000
   while (!await lookup(dir)) {
     if (performance.now() >= deadline) throw Error('KERNEL_INSTALL_TIMEOUT')
     const info = await lookup(lock)
-    if (!info) {
-      const now = new Date()
-      await utimes(pending, now, now)
-      try {
-        await rename(pending, lock)
-        return () => release(lock, marker)
-      } catch (error) {
-        if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(errorCode(error) ?? '') || !await lookup(lock)) {
-          if (await lookup(dir)) return
-          throw error
-        }
-      }
-    } else if (!info.isDirectory()) {
+    if (!info) return
+    if (!info.isDirectory()) {
       throw Error('INVALID_KERNEL_CACHE')
     } else if (Date.now() - info.mtimeMs > 900000) {
       const names = await lockIO(() => readdir(lock)).catch(e => { if (errorCode(e) !== 'ENOENT') throw e })
@@ -193,19 +180,22 @@ export async function installRelease(item: Release): Promise<string> {
     await cleanupKernels(kernels, path.basename(dir))
     return exe
   }
-  const staging = await mkdtemp(path.join(kernels, '.install-'))
-  let unlock
+  const label = `kernel ${item.version} (${host})`
+  const guard = await cacheGuard(path.join(root, '.' + path.basename(dir) + '.guard'), label, { kernel: true })
+  if (!guard) throw Error('KERNEL_INSTALL_TIMEOUT')
+  let staging
   try {
-    unlock = await acquire(dir, staging)
-    if (!unlock || await lookup(dir)) {
+    await waitLegacy(dir)
+    if (await lookup(dir)) {
       const exe = await check(dir, item)
       await cleanupKernels(kernels, path.basename(dir))
       return exe
     }
+    staging = await mkdtemp(path.join(kernels, '.install-'))
     const archive = path.join(staging, 'kernel.zip')
     const unpacked = path.join(staging, 'bundle')
     await mkdir(unpacked, { mode: 0o700 })
-    const progress = new Progress(`kernel ${item.version} (${host})`, item.bytes)
+    const progress = new Progress(label, item.bytes, guard.publish)
     await progress.track(archive, item.bytes, () => download(item, archive))
     stage('Verifying kernel archive')
     if ((await stat(archive)).size !== item.bytes ||
@@ -229,8 +219,8 @@ export async function installRelease(item: Release): Promise<string> {
     stage('Kernel ready')
     return exe
   } finally {
-    try { await unlock?.() }
-    finally { await rm(staging, { recursive: true, force: true, maxRetries: 4 }) }
+    try { await guard.release() }
+    finally { if (staging) await rm(staging, { recursive: true, force: true, maxRetries: 4 }) }
   }
 }
 

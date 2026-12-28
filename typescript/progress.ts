@@ -9,8 +9,9 @@ export class Progress {
   private done = 0
   private last = -10
 
-  constructor(private label: string, private total: number) {
-    this.show(0)
+  constructor(private label: string, private total: number,
+    private publish: (value: number) => void, private quiet = false) {
+    if (total > 0) this.show(0)
   }
 
   private show(size: number) {
@@ -18,6 +19,8 @@ export class Progress {
     const tty = process.stderr.isTTY
     if (percent <= this.last || (!tty && Math.floor(this.last / 10) === Math.floor(percent / 10))) return
     this.last = percent
+    this.publish(percent + 1)
+    if (this.quiet) return
     const blocks = Math.floor(percent / 5)
     const bar = '#'.repeat(blocks) + '-'.repeat(20 - blocks)
     const line = `Downloading ${this.label} [${bar}] ${String(percent).padStart(3)}%`
@@ -35,7 +38,7 @@ export class Progress {
       this.done += size
       this.show(this.done)
     } catch (error) {
-      if (process.stderr.isTTY && this.last < 100) process.stderr.write('\n')
+      if (!this.quiet && process.stderr.isTTY && this.last < 100) process.stderr.write('\n')
       throw error
     } finally {
       clearInterval(timer)

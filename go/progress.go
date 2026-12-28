@@ -14,15 +14,17 @@ func stage(message string) {
 
 // Observe the bytes already being copied, without logging paths or URLs.
 type downloadProgress struct {
+	guard             *cacheGuard
+	quiet             bool
 	label             string
 	total, done, last int64
 	tty               bool
 	next              time.Time
 }
 
-func newProgress(label string, total int64) *downloadProgress {
+func newProgress(label string, total int64, guard *cacheGuard, quiet bool) *downloadProgress {
 	info, err := os.Stderr.Stat()
-	p := &downloadProgress{label: label, total: total, last: -10, tty: err == nil && info.Mode()&os.ModeCharDevice != 0}
+	p := &downloadProgress{guard: guard, quiet: quiet, label: label, total: total, last: -10, tty: err == nil && info.Mode()&os.ModeCharDevice != 0}
 	p.show()
 	return p
 }
@@ -49,6 +51,10 @@ func (p *downloadProgress) show() {
 		return
 	}
 	p.last = percent
+	p.guard.publish(byte(percent + 1))
+	if p.quiet {
+		return
+	}
 	n := int(percent / 5)
 	line := fmt.Sprintf("Downloading %s [%s%s] %3d%%", p.label, strings.Repeat("#", n), strings.Repeat("-", 20-n), percent)
 	if p.tty {
@@ -62,7 +68,7 @@ func (p *downloadProgress) show() {
 }
 
 func (p *downloadProgress) closeLine() {
-	if p != nil && p.tty && p.last < 100 {
+	if p != nil && !p.quiet && p.tty && p.last < 100 {
 		fmt.Fprintln(os.Stderr)
 	}
 }

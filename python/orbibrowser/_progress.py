@@ -19,7 +19,9 @@ def stage(message):
 
 
 class Progress:
-    def __init__(self, label, total):
+    def __init__(self, label, total, publish, quiet=False):
+        self.publish = publish
+        self.quiet = quiet
         self.label = label
         self.total = total
         self.done = 0
@@ -32,6 +34,9 @@ class Progress:
         if percent <= self.last or (not self.tty and percent // 10 == self.last // 10):
             return
         self.last = percent
+        self.publish(percent + 1)
+        if self.quiet:
+            return
         blocks = percent // 5
         line = (f"Downloading {self.label} "
                 f"[{'#' * blocks}{'-' * (20 - blocks)}] {percent:3}%")
@@ -58,7 +63,7 @@ class Progress:
         finally:
             stop.set()
             worker.join()
-            if self.tty and self.last < 100 and sys.exc_info()[0] is not None:
+            if not self.quiet and self.tty and self.last < 100 and sys.exc_info()[0] is not None:
                 _write("\n")
         self.done += size
         self._show(self.done)

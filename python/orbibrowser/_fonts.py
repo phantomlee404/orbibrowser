@@ -1,6 +1,5 @@
 """Download and incrementally reconcile managed fonts under ~/.orbibrowser/fonts."""
 
-from contextlib import nullcontext
 from hashlib import sha256
 import gzip
 from io import BytesIO
@@ -13,11 +12,11 @@ import stat
 import subprocess
 import sys
 from threading import Thread
-import time
 from urllib.parse import urlsplit
 import zlib
 
 from ._city import CURL, FLAGS
+from ._guard import cache_guard
 from ._progress import Progress, stage
 from ._environment import TARGET_PLATFORMS, default_target_platform, font_platform
 
@@ -202,68 +201,6 @@ def _remove_file(file):
     file.unlink()
 
 
-class _Lock:
-    def __init__(self, directory, background):
-        self.background = background
-        self.file = directory / ".sync-lock"
-        self.owner = secrets.token_hex(16)
-
-    def __enter__(self):
-        deadline = time.monotonic() + 630
-        last = None
-        while True:
-            try:
-                fd = os.open(self.file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                try:
-                    os.write(fd, self.owner.encode())
-                finally:
-                    os.close(fd)
-                return self
-            except FileExistsError:
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("FONT_SYNC_TIMEOUT") from None
-                try:
-                    info = self.file.lstat()
-                except FileNotFoundError:
-                    continue
-                if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
-                    raise RuntimeError("INVALID_FONT_ROOT")
-                if info.st_mtime_ns != last:
-                    last = info.st_mtime_ns
-                    deadline = time.monotonic() + 630
-                # Go prefetch workers use a short, renewable "bg:" + 32 hex lease.
-                age = time.time() - info.st_mtime
-                abandoned = age > 600
-                if not abandoned and info.st_size == 35 and age > 15:
-                    try:
-                        abandoned = self.file.read_bytes().startswith(b"bg:")
-                    except FileNotFoundError:
-                        continue
-                if abandoned:
-                    try:
-                        current = self.file.lstat()
-                        if os.path.samestat(info, current) and info.st_mtime_ns == current.st_mtime_ns:
-                            self.file.unlink()
-                    except FileNotFoundError:
-                        pass
-                    continue
-                if self.background:
-                    return None
-                time.sleep(.1)
-
-    def refresh(self):
-        if self.file.read_text() != self.owner:
-            raise RuntimeError("FONT_SYNC_TIMEOUT")
-        os.utime(self.file)
-
-    def __exit__(self, *exc):
-        try:
-            if self.file.read_text() == self.owner:
-                self.file.unlink()
-        except OSError:
-            pass
-
-
 def sync_fonts(platform=None, root=None, *, background=False):
     platform = platform or default_target_platform()
     if platform not in TARGET_PLATFORMS:
@@ -277,104 +214,128 @@ def sync_fonts(platform=None, root=None, *, background=False):
     _ensure_dir(directory)
     origin, local = _base_url()
     catalog_url = f"{origin}/fonts/{folder}/catalog"
-    with _Lock(directory, background) as lock:
-        catalog_path = directory / "catalog"
-        if lock is None or (background and catalog_path.is_file()):
+    catalog_path = directory / "catalog"
+    label = {"macos": "macOS", "android": "Android", "windows": "Windows"}[platform] + " fonts"
+    guard = directory / ".sync.guard"
+    if not background and catalog_path.is_file():
+        with cache_guard(guard, label, shared=True):
+            result = _sync_pack(directory, catalog_path, catalog_url, local, label, None, False)
+            if result is not None:
+                return result
+    # Never upgrade a live reader: drop it and recheck under the writer.
+    with cache_guard(guard, label, background=background) as publish:
+        if publish is None or (background and catalog_path.is_file()):
             return
-        catalog_temp = directory / f".catalog.{secrets.token_hex(8)}.download"
+        return _sync_pack(directory, catalog_path, catalog_url, local, label, publish, background)
+
+
+def _sync_pack(directory, catalog_path, catalog_url, local, label, publish, background):
+    catalog_temp = directory / f".catalog.{secrets.token_hex(8)}.download"
+    try:
+        _remove_file(catalog_temp)
+        _download(catalog_url, catalog_temp, _MAX_CATALOG_COMPRESSED, local, 30)
+        fetched_bytes = catalog_temp.read_bytes()
+        fetched = parse_catalog(fetched_bytes)
+    except RuntimeError as error:
         try:
             _remove_file(catalog_temp)
-            _download(catalog_url, catalog_temp, _MAX_CATALOG_COMPRESSED, local, 30)
-            fetched_bytes = catalog_temp.read_bytes()
-            fetched = parse_catalog(fetched_bytes)
-        except RuntimeError as error:
-            try:
-                _remove_file(catalog_temp)
-            except (OSError, RuntimeError):
-                pass
-            if str(error) == "INVALID_FONT_CATALOG":
-                raise
-            local_catalog = _read_local_catalog(catalog_path)
-            if local_catalog and _catalog_matches(directory, local_catalog):
-                return {"updated": False, "offline": True, "version": local_catalog["version"],
-                        "files": len(local_catalog["files"]), "downloaded": 0}
-            raise RuntimeError("FONT_CATALOG_UNAVAILABLE") from None
-        finally:
-            try:
-                _remove_file(catalog_temp)
-            except (OSError, RuntimeError):
-                pass
+        except (OSError, RuntimeError):
+            pass
+        if str(error) == "INVALID_FONT_CATALOG":
+            raise
+        local_catalog = _read_local_catalog(catalog_path)
+        if local_catalog and _catalog_matches(directory, local_catalog):
+            return {"updated": False, "offline": True, "version": local_catalog["version"],
+                    "files": len(local_catalog["files"]), "downloaded": 0}
+        raise RuntimeError("FONT_CATALOG_UNAVAILABLE") from None
+    finally:
         try:
-            previous_bytes = catalog_path.read_bytes()
-        except OSError:
-            previous_bytes = None
-        old_catalog = _read_local_catalog(catalog_path) if previous_bytes is not None else None
-        missing = [entry for entry in fetched["files"] if not _matches(directory / entry["name"], entry)]
-        label = {"macos": "macOS", "android": "Android", "windows": "Windows"}[platform] + " fonts"
-        progress = None
-        if missing and not background:
-            progress = Progress(label, sum(entry["sizeBytes"] for entry in missing))
-        pending = []
-        for entry in missing:
-            lock.refresh()
-            target = directory / entry["name"]
-            temp = directory / (entry["name"] + ".new")
-            _remove_file(temp)
-            url = f"{origin}/fonts/{folder}/objects/{entry['sha256']}"
-            with progress.track(temp, entry["sizeBytes"]) if progress else nullcontext():
-                _download(url, temp, entry["sizeBytes"], local, 120)
-            info = temp.lstat()
-            if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)
-                    or info.st_size != entry["sizeBytes"]
-                    or _digest(temp) != entry["sha256"]):
-                try:
-                    _remove_file(temp)
-                except (OSError, RuntimeError):
-                    pass
-                raise RuntimeError("INVALID_FONT_FILE")
-            pending.append((entry, target, temp, target.with_name(target.name + ".old")))
-        lock.refresh()
-        if progress:
-            stage(f"Installing verified {label}")
-        for _, target, temp, old in pending:
-            _remove_file(old)
+            _remove_file(catalog_temp)
+        except (OSError, RuntimeError):
+            pass
+    try:
+        previous_bytes = catalog_path.read_bytes()
+    except OSError:
+        previous_bytes = None
+    if publish is None:
+        if previous_bytes == fetched_bytes and _catalog_matches(directory, fetched):
+            return {"updated": False, "offline": False, "version": fetched["version"],
+                    "files": len(fetched["files"]), "downloaded": 0}
+        return None
+    old_catalog = _read_local_catalog(catalog_path) if previous_bytes is not None else None
+    missing = [entry for entry in fetched["files"] if not _matches(directory / entry["name"], entry)]
+    progress = None
+    if missing:
+        progress = Progress(label, sum(entry["sizeBytes"] for entry in missing), publish, background)
+    pending = []
+    for entry in missing:
+        target = directory / entry["name"]
+        temp = directory / (entry["name"] + ".new")
+        _remove_file(temp)
+        url = f"{catalog_url.rsplit('/', 1)[0]}/objects/{entry['sha256']}"
+        # A curl that outlives this process must not share the next writer's path.
+        partial = directory / f".font.{secrets.token_hex(8)}.download"
+        try:
+            with progress.track(partial, entry["sizeBytes"]):
+                _download(url, partial, entry["sizeBytes"], local, 120)
+            os.replace(partial, temp)
+        except BaseException:
             try:
-                existing = target.lstat()
-            except FileNotFoundError:
-                existing = None
-            if existing is not None:
-                if not stat.S_ISREG(existing.st_mode) or stat.S_ISLNK(existing.st_mode):
-                    raise RuntimeError("INVALID_FONT_PACK")
-                os.replace(target, old)
-            os.replace(temp, target)
-        same_catalog = previous_bytes is not None and previous_bytes == fetched_bytes
-        if not same_catalog:
-            temp_catalog = directory / f".catalog.{secrets.token_hex(8)}.tmp"
+                partial.unlink()
+            except OSError:
+                pass
+            raise
+        info = temp.lstat()
+        if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or info.st_size != entry["sizeBytes"]
+                or _digest(temp) != entry["sha256"]):
             try:
-                with os.fdopen(os.open(temp_catalog, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
-                    stream.write(fetched_bytes)
-                os.replace(temp_catalog, catalog_path)
-            except BaseException:
-                try:
-                    temp_catalog.unlink()
-                except OSError:
-                    pass
-                raise
-        for _, _, _, old in pending:
-            _remove_file(old)
-        if old_catalog:
-            current = {entry["name"].lower() for entry in fetched["files"]}
-            for old in old_catalog["files"]:
-                if old["name"].lower() in current:
-                    continue
-                _remove_file(directory / old["name"])
-                _remove_file(directory / (old["name"] + ".new"))
-                _remove_file(directory / (old["name"] + ".old"))
-        if progress:
-            stage(f"{label} ready")
-        return {"updated": bool(pending) or not same_catalog, "offline": False,
-                "version": fetched["version"], "files": len(fetched["files"]),
-                "downloaded": len(pending)}
+                _remove_file(temp)
+            except (OSError, RuntimeError):
+                pass
+            raise RuntimeError("INVALID_FONT_FILE")
+        pending.append((entry, target, temp, target.with_name(target.name + ".old")))
+    if progress and not background:
+        stage(f"Installing verified {label}")
+    for _, target, temp, old in pending:
+        _remove_file(old)
+        try:
+            existing = target.lstat()
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            if not stat.S_ISREG(existing.st_mode) or stat.S_ISLNK(existing.st_mode):
+                raise RuntimeError("INVALID_FONT_PACK")
+            os.replace(target, old)
+        os.replace(temp, target)
+    same_catalog = previous_bytes is not None and previous_bytes == fetched_bytes
+    if not same_catalog:
+        temp_catalog = directory / f".catalog.{secrets.token_hex(8)}.tmp"
+        try:
+            with os.fdopen(os.open(temp_catalog, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                stream.write(fetched_bytes)
+            os.replace(temp_catalog, catalog_path)
+        except BaseException:
+            try:
+                temp_catalog.unlink()
+            except OSError:
+                pass
+            raise
+    for _, _, _, old in pending:
+        _remove_file(old)
+    if old_catalog:
+        current = {entry["name"].lower() for entry in fetched["files"]}
+        for old in old_catalog["files"]:
+            if old["name"].lower() in current:
+                continue
+            _remove_file(directory / old["name"])
+            _remove_file(directory / (old["name"] + ".new"))
+            _remove_file(directory / (old["name"] + ".old"))
+    if progress and not background:
+        stage(f"{label} ready")
+    return {"updated": bool(pending) or not same_catalog, "offline": False,
+            "version": fetched["version"], "files": len(fetched["files"]),
+            "downloaded": len(pending)}
 
 
 def _prefetch(platforms):
