@@ -1,5 +1,6 @@
 """Download and incrementally reconcile managed fonts under ~/.orbibrowser/fonts."""
 
+from contextlib import nullcontext
 from hashlib import sha256
 import gzip
 from io import BytesIO
@@ -10,11 +11,14 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
+from threading import Thread
 import time
 from urllib.parse import urlsplit
 import zlib
 
 from ._city import CURL, FLAGS
+from ._progress import Progress, stage
 from ._environment import TARGET_PLATFORMS, default_target_platform, font_platform
 
 _MAX_CATALOG_COMPRESSED = 2 * 1024 * 1024
@@ -199,12 +203,14 @@ def _remove_file(file):
 
 
 class _Lock:
-    def __init__(self, directory):
+    def __init__(self, directory, background):
+        self.background = background
         self.file = directory / ".sync-lock"
         self.owner = secrets.token_hex(16)
 
     def __enter__(self):
-        deadline = time.monotonic() + 180
+        deadline = time.monotonic() + 630
+        last = None
         while True:
             try:
                 fd = os.open(self.file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -222,13 +228,33 @@ class _Lock:
                     continue
                 if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
                     raise RuntimeError("INVALID_FONT_ROOT")
-                if time.time() - info.st_mtime > 600:
+                if info.st_mtime_ns != last:
+                    last = info.st_mtime_ns
+                    deadline = time.monotonic() + 630
+                # Go prefetch workers use a short, renewable "bg:" + 32 hex lease.
+                age = time.time() - info.st_mtime
+                abandoned = age > 600
+                if not abandoned and info.st_size == 35 and age > 15:
                     try:
-                        self.file.unlink()
-                    except OSError:
+                        abandoned = self.file.read_bytes().startswith(b"bg:")
+                    except FileNotFoundError:
+                        continue
+                if abandoned:
+                    try:
+                        current = self.file.lstat()
+                        if os.path.samestat(info, current) and info.st_mtime_ns == current.st_mtime_ns:
+                            self.file.unlink()
+                    except FileNotFoundError:
                         pass
-                else:
-                    time.sleep(.1)
+                    continue
+                if self.background:
+                    return None
+                time.sleep(.1)
+
+    def refresh(self):
+        if self.file.read_text() != self.owner:
+            raise RuntimeError("FONT_SYNC_TIMEOUT")
+        os.utime(self.file)
 
     def __exit__(self, *exc):
         try:
@@ -238,7 +264,7 @@ class _Lock:
             pass
 
 
-def sync_fonts(platform=None, root=None):
+def sync_fonts(platform=None, root=None, *, background=False):
     platform = platform or default_target_platform()
     if platform not in TARGET_PLATFORMS:
         raise ValueError("INVALID_TARGET_PLATFORM")
@@ -251,8 +277,10 @@ def sync_fonts(platform=None, root=None):
     _ensure_dir(directory)
     origin, local = _base_url()
     catalog_url = f"{origin}/fonts/{folder}/catalog"
-    with _Lock(directory):
+    with _Lock(directory, background) as lock:
         catalog_path = directory / "catalog"
+        if lock is None or (background and catalog_path.is_file()):
+            return
         catalog_temp = directory / f".catalog.{secrets.token_hex(8)}.download"
         try:
             _remove_file(catalog_temp)
@@ -281,15 +309,20 @@ def sync_fonts(platform=None, root=None):
         except OSError:
             previous_bytes = None
         old_catalog = _read_local_catalog(catalog_path) if previous_bytes is not None else None
+        missing = [entry for entry in fetched["files"] if not _matches(directory / entry["name"], entry)]
+        label = {"macos": "macOS", "android": "Android", "windows": "Windows"}[platform] + " fonts"
+        progress = None
+        if missing and not background:
+            progress = Progress(label, sum(entry["sizeBytes"] for entry in missing))
         pending = []
-        for entry in fetched["files"]:
-            if _matches(directory / entry["name"], entry):
-                continue
+        for entry in missing:
+            lock.refresh()
             target = directory / entry["name"]
             temp = directory / (entry["name"] + ".new")
             _remove_file(temp)
-            _download(f"{origin}/fonts/{folder}/objects/{entry['sha256']}", temp,
-                      entry["sizeBytes"], local, 120)
+            url = f"{origin}/fonts/{folder}/objects/{entry['sha256']}"
+            with progress.track(temp, entry["sizeBytes"]) if progress else nullcontext():
+                _download(url, temp, entry["sizeBytes"], local, 120)
             info = temp.lstat()
             if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)
                     or info.st_size != entry["sizeBytes"]
@@ -300,6 +333,9 @@ def sync_fonts(platform=None, root=None):
                     pass
                 raise RuntimeError("INVALID_FONT_FILE")
             pending.append((entry, target, temp, target.with_name(target.name + ".old")))
+        lock.refresh()
+        if progress:
+            stage(f"Installing verified {label}")
         for _, target, temp, old in pending:
             _remove_file(old)
             try:
@@ -334,6 +370,38 @@ def sync_fonts(platform=None, root=None):
                 _remove_file(directory / old["name"])
                 _remove_file(directory / (old["name"] + ".new"))
                 _remove_file(directory / (old["name"] + ".old"))
+        if progress:
+            stage(f"{label} ready")
         return {"updated": bool(pending) or not same_catalog, "offline": False,
                 "version": fetched["version"], "files": len(fetched["files"]),
                 "downloaded": len(pending)}
+
+
+def _prefetch(platforms):
+    for platform in platforms:
+        try:
+            sync_fonts(platform, background=True)
+        except Exception:
+            pass  # Foreground sync retries and reports failures if the pack is needed.
+
+
+def prefetch_fonts(active):
+    """Run outside the caller so even a short script can warm the other caches."""
+    if os.environ.get("ORBI_PREFETCH_FONTS") == "0":
+        return
+    try:
+        root = font_root()
+        targets = [p for p in TARGET_PLATFORMS if p != active and
+                   not (root / font_platform(p) / "catalog").is_file()]
+        if not targets:
+            return
+        env = {k: v for k, v in os.environ.items() if k.upper() != "ORBI_LICENSE_KEY"}
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                "from orbibrowser._fonts import _prefetch; _prefetch(sys.argv[2:])")
+        child = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-B", "-c", code, str(Path(__file__).resolve().parents[1]), *targets],
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=FLAGS, start_new_session=os.name != "nt")
+        Thread(target=child.wait, daemon=True).start()
+    except (OSError, RuntimeError, ValueError):
+        pass

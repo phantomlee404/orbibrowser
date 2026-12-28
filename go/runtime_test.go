@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func testCatalog(t *testing.T, version int, files []fontEntry) []byte {
@@ -231,5 +232,76 @@ func TestInstallKernelAndRetention(t *testing.T) {
 	}
 	if _, err = InstallKernel(KernelOptions{BrowserVersion: "161"}); err == nil || err.Error() != "KERNEL_NOT_PUBLISHED" {
 		t.Fatal("expected missing release", err)
+	}
+}
+
+func TestBackgroundPackLease(t *testing.T) {
+	dir := t.TempDir()
+	owner, err := acquireFontLock(dir, true)
+	if err != nil || owner == nil {
+		t.Fatal(err)
+	}
+	defer owner.release()
+	stop := owner.heartbeat()
+	if next, e := acquireFontLock(dir, true); e != nil || next != nil {
+		stop()
+		t.Fatal("busy prefetch should skip")
+	}
+	stop()
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(owner.file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	next, err := acquireFontLock(dir, true)
+	if err != nil || next == nil {
+		t.Fatal("abandoned prefetch not reclaimed", err)
+	}
+	defer next.release()
+	owner.release()
+	if err := next.refresh(); err != nil {
+		t.Fatal("late release affected successor", err)
+	}
+}
+
+func TestPrefetchOtherPlatforms(t *testing.T) {
+	root := t.TempDir()
+	data := []byte("fixture-font-01")
+	entry := testEntry("sample.ttf", data)
+	catalog := testCatalog(t, 1, []fontEntry{entry})
+	requests := make(chan string, 12)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path
+		if strings.HasSuffix(r.URL.Path, "/catalog") {
+			w.Write(catalog)
+		} else {
+			w.Write(data)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("ORBI_FONT_ROOT", root)
+	t.Setenv("ORBI_FONT_BASE_URL", server.URL)
+	t.Setenv("ORBI_PREFETCH_FONTS", "1")
+	prefetchFonts("android")
+	deadline := time.Now().Add(5 * time.Second)
+	for _, folder := range []string{"windows", "mac"} {
+		dir := filepath.Join(root, folder)
+		for {
+			_, e := os.Stat(filepath.Join(dir, ".sync-lock"))
+			if os.IsNotExist(e) && matchesFontFile(filepath.Join(dir, entry.Name), entry) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("incomplete prefetch", folder)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if len(requests) != 4 {
+		t.Fatal("unexpected requests", len(requests))
+	}
+	for len(requests) > 0 {
+		if strings.Contains(<-requests, "android") {
+			t.Fatal("active platform prefetched")
+		}
 	}
 }

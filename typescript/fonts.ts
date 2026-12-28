@@ -1,7 +1,8 @@
-import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { lstat, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { createReadStream, existsSync } from 'node:fs'
+import { lstat, mkdir, open, readFile, rename, unlink, utimes, writeFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { curl } from './city.js'
 import { defaultTargetPlatform, fontPlatform, TARGET_PLATFORMS } from './environment.js'
+import { Progress, stage } from './progress.js'
 import { errorCode } from './errors.js'
 import type { TargetPlatform } from './types.js'
 
@@ -190,17 +192,24 @@ async function download(url: string, destination: string, maxBytes: number, loca
   }
 }
 
-async function acquireLock(directory: string) {
+async function acquireLock(directory: string, background: boolean) {
   const file = path.join(directory, '.sync-lock')
   const owner = randomBytes(16).toString('hex')
-  const deadline = performance.now() + 180000
+  let deadline = performance.now() + 630000
+  let last = -1
   for (;;) {
     try {
       const handle = await open(file, 'wx', 0o600)
-      await handle.writeFile(owner)
-      await handle.close()
-      return async () => {
-        try { if (await readFile(file, 'utf8') === owner) await unlink(file) } catch {}
+      try { await handle.writeFile(owner) } finally { await handle.close() }
+      return {
+        async refresh() {
+          if (await readFile(file, 'utf8') !== owner) throw Error('FONT_SYNC_TIMEOUT')
+          const now = new Date()
+          await utimes(file, now, now)
+        },
+        async release() {
+          try { if (await readFile(file, 'utf8') === owner) await unlink(file) } catch {}
+        }
       }
     } catch (error) {
       if (errorCode(error) !== 'EEXIST') throw error
@@ -208,8 +217,20 @@ async function acquireLock(directory: string) {
       const info = await lstat(file).catch(() => null)
       if (!info) continue
       if (!info.isFile() || info.isSymbolicLink()) throw Error('INVALID_FONT_ROOT')
-      if (Date.now() - info.mtimeMs > 600000) await unlink(file).catch(() => {})
-      else await delay(100)
+      if (info.mtimeMs !== last) {
+        last = info.mtimeMs
+        deadline = performance.now() + 630000
+      }
+      // Go prefetch workers use a short, renewable "bg:" + 32 hex lease.
+      const age = Date.now() - info.mtimeMs
+      if (age > 600000 || (info.size === 35 && age > 15000 &&
+          (await readFile(file, 'utf8').catch(missingFile))?.startsWith('bg:'))) {
+        const current = await lstat(file).catch(() => null)
+        if (current?.ino === info.ino && current.mtimeMs === info.mtimeMs) await unlink(file).catch(missingFile)
+        continue
+      }
+      if (background) return null
+      await delay(100)
     }
   }
 }
@@ -227,7 +248,13 @@ async function removeFileIfPresent(file: string) {
   await unlink(file)
 }
 
-export async function syncFonts({ platform = defaultTargetPlatform(), root = fontRoot() }: FontOptions = {}) {
+export async function syncFonts(options: FontOptions = {}) {
+  const result = await syncPack(options, false)
+  if (!result) throw Error('FONT_SYNC_TIMEOUT')
+  return result
+}
+
+async function syncPack({ platform = defaultTargetPlatform(), root = fontRoot() }: FontOptions, background: boolean) {
   if (!TARGET_PLATFORMS.includes(platform)) throw TypeError('INVALID_TARGET_PLATFORM')
   const folder = fontPlatform(platform)
   if (!path.isAbsolute(root) || root.split(/[\\/]/).includes('..')) throw Error('INVALID_FONT_ROOT')
@@ -236,9 +263,11 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
   await ensureDirectory(directory)
   const { origin, local } = baseUrl()
   const catalogUrl = `${origin}/fonts/${folder}/catalog`
-  const unlock = await acquireLock(directory)
+  const lock = await acquireLock(directory, background)
+  if (!lock) return
   try {
     const catalogPath = path.join(directory, 'catalog')
+    if (background && existsSync(catalogPath)) return
     const catalogTemp = path.join(directory, `.catalog.${randomBytes(8).toString('hex')}.download`)
     let fetched
     try {
@@ -259,14 +288,23 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
     }
     const previousBytes = await readFile(catalogPath).catch(() => null)
     const oldCatalog = previousBytes ? await readLocalCatalog(catalogPath) : null
-    const pending = []
+    const missing = []
     for (const entry of fetched.catalog.files) {
-      if (await matchesFile(path.join(directory, entry.name), entry)) continue
+      if (!await matchesFile(path.join(directory, entry.name), entry)) missing.push(entry)
+    }
+    const label = { macos: 'macOS', windows: 'Windows', android: 'Android' }[platform] + ' fonts'
+    const progress = missing.length && !background
+      ? new Progress(label, missing.reduce((total, entry) => total + entry.sizeBytes, 0)) : null
+    const pending = []
+    for (const entry of missing) {
+      await lock.refresh()
       const target = path.join(directory, entry.name)
       const temp = `${target}.new`
       await removeFileIfPresent(temp)
-      await download(`${origin}/fonts/${folder}/objects/${entry.sha256}`, temp,
+      const transfer = () => download(`${origin}/fonts/${folder}/objects/${entry.sha256}`, temp,
         entry.sizeBytes, local, 120)
+      if (progress) await progress.track(temp, entry.sizeBytes, transfer)
+      else await transfer()
       const info = await lstat(temp)
       if (!info.isFile() || info.isSymbolicLink() || info.size !== entry.sizeBytes ||
           await fileDigest(temp) !== entry.sha256) {
@@ -275,6 +313,8 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
       }
       pending.push({ entry, target, temp, old: `${target}.old` })
     }
+    await lock.refresh()
+    if (progress) stage(`Installing verified ${label}`)
     for (const item of pending) {
       await removeFileIfPresent(item.old)
       const exists = await lstat(item.target).catch(missingFile)
@@ -305,6 +345,7 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
         await removeFileIfPresent(path.join(directory, `${old.name}.old`))
       }
     }
+    if (progress) stage(`${label} ready`)
     return {
       updated: pending.length > 0 || !sameCatalog,
       offline: false,
@@ -313,6 +354,33 @@ export async function syncFonts({ platform = defaultTargetPlatform(), root = fon
       downloaded: pending.length
     }
   } finally {
-    await unlock()
+    await lock.release()
+  }
+}
+
+const self = fileURLToPath(import.meta.url)
+
+export function prefetchFonts(active: TargetPlatform) {
+  if (process.env.ORBI_PREFETCH_FONTS === '0') return
+  try {
+    const root = fontRoot()
+    const targets = TARGET_PLATFORMS.filter(p =>
+      p !== active && !existsSync(path.join(root, fontPlatform(p), 'catalog')))
+    if (!targets.length) return
+    const env = Object.fromEntries(Object.entries(process.env)
+      .filter(([key]) => key.toUpperCase() !== 'ORBI_LICENSE_KEY'))
+    const child = spawn(process.execPath, [self, '--prefetch', ...targets], {
+      env, stdio: 'ignore', detached: true, windowsHide: true
+    })
+    child.once('error', () => {})
+    child.unref()
+  } catch { /* Optional cache warming must not fail an active session. */ }
+}
+
+if (process.argv[1] === self && process.argv[2] === '--prefetch') {
+  for (const platform of TARGET_PLATFORMS) {
+    if (process.argv.slice(3).includes(platform)) {
+      try { await syncPack({ platform }, true) } catch { /* Retry on demand. */ }
+    }
   }
 }

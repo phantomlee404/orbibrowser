@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from ._city import CURL, FLAGS
 from ._host import HOST, HOST_LABELS
+from ._progress import Progress, stage
 
 _WIN = os.name == "nt"
 _CDN = "https://download.orbibrowser.com/kernels"
@@ -324,18 +325,22 @@ def _install(item):
             protocols = ["--noproxy", "*", "--proto", "=http"]
         # Send possibly signed URLs via a single quoted curl config entry on stdin.
         config = "url = " + json.dumps(item["url"], ensure_ascii=False) + "\n"
-        try:
-            response = subprocess.run([
-                CURL, "-q", "--silent", "--fail", "--globoff", *protocols, "--max-time", "600",
-                "--max-filesize", str(item["bytes"]), "--output", archive, "--write-out",
-                "%{http_code}", "--config", "-"], input=config.encode(), stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, check=True, creationflags=FLAGS, timeout=605)
-        except (OSError, subprocess.SubprocessError):
-            raise RuntimeError("KERNEL_DOWNLOAD_FAILED") from None
-        if response.stdout != b"200":
-            raise RuntimeError("KERNEL_DOWNLOAD_FAILED")
+        progress = Progress(f"kernel {item['version']} ({HOST})", item["bytes"])
+        with progress.track(archive, item["bytes"]):
+            try:
+                response = subprocess.run([
+                    CURL, "-q", "--silent", "--fail", "--globoff", *protocols, "--max-time", "600",
+                    "--max-filesize", str(item["bytes"]), "--output", archive, "--write-out",
+                    "%{http_code}", "--config", "-"], input=config.encode(), stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, check=True, creationflags=FLAGS, timeout=605)
+            except (OSError, subprocess.SubprocessError):
+                raise RuntimeError("KERNEL_DOWNLOAD_FAILED") from None
+            if response.stdout != b"200":
+                raise RuntimeError("KERNEL_DOWNLOAD_FAILED")
+        stage("Verifying kernel archive")
         if archive.stat().st_size != item["bytes"] or _digest(archive) != item["sha256"]:
             raise RuntimeError("INVALID_KERNEL_ARCHIVE")
+        stage("Extracting kernel")
         try:
             if HOST.startswith("linux-"):
                 _unpack_linux(archive, bundle, item["executable"])
@@ -357,6 +362,7 @@ def _install(item):
                 raise
         result = _check(directory, item)
         _cleanup_kernels(kernels, directory.name)
+        stage("Kernel ready")
         return result
 
 

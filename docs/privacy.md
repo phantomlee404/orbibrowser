@@ -31,7 +31,7 @@ A persistent profile ID is a digest of its normalized name. Like the installatio
 
 ## Downloads
 
-Managed launches can fetch a version manifest, a native browser archive and a font catalog or individual font objects. Hosts serving those requests see the connecting IP and requested paths. See [distribution](distribution.md) for locations and local overrides.
+Managed launches can fetch a version manifest, a native browser archive and a font catalog or individual font objects. After launch, the SDK also prefetches missing packs for other platforms in the background unless you set `ORBI_PREFETCH_FONTS=0`. Hosts serving those requests see the connecting IP and requested paths. See [distribution](distribution.md) for locations and local overrides.
 
 ## Network settings and GeoIP (Python and Node.js)
 

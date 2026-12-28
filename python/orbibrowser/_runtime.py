@@ -39,6 +39,7 @@ def prepare_runtime(prepared):
     environment_display = metadata["kernelVersion"] if metadata else (
         legacy.get("version") if legacy else None)
 
+    prepared["target_platform"] = target_platform
     selection = prepared["kernel"]
     requested = selection.get("browserVersion")
     channel = selection.get("releaseChannel", "stable")

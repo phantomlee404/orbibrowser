@@ -200,7 +200,7 @@ func cleanupKernels(kernels, protectedName string) {
 	}
 }
 
-func downloadKernelArchive(item releaseItem, destination string) error {
+func downloadKernelArchive(item releaseItem, destination string, progress *downloadProgress) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.URL, nil)
@@ -220,11 +220,12 @@ func downloadKernelArchive(item releaseItem, destination string) error {
 	if err != nil {
 		return errors.New("KERNEL_DOWNLOAD_FAILED")
 	}
-	written, copyErr := io.Copy(file, io.LimitReader(resp.Body, item.Bytes+1))
+	written, copyErr := io.Copy(file, progress.reader(io.LimitReader(resp.Body, item.Bytes+1)))
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil || written != item.Bytes {
 		return errors.New("INVALID_KERNEL_ARCHIVE")
 	}
+	stage("Verifying kernel archive")
 	digest, err := digestFile(destination)
 	if err != nil || digest != item.SHA256 {
 		return errors.New("INVALID_KERNEL_ARCHIVE")
@@ -373,9 +374,12 @@ func installKernelItem(item releaseItem) (string, error) {
 	defer os.RemoveAll(staging)
 	archive := filepath.Join(staging, "kernel.zip")
 	bundle := filepath.Join(staging, "bundle")
-	if err := downloadKernelArchive(item, archive); err != nil {
+	progress := newProgress("kernel "+item.Version+" ("+host+")", item.Bytes)
+	defer progress.closeLine()
+	if err := downloadKernelArchive(item, archive, progress); err != nil {
 		return "", err
 	}
+	stage("Extracting kernel")
 	if err := extractKernelArchive(archive, bundle, item.Executable); err != nil {
 		return "", err
 	}
@@ -392,6 +396,7 @@ func installKernelItem(item releaseItem) (string, error) {
 		return "", err
 	}
 	cleanupKernels(kernels, name)
+	stage("Kernel ready")
 	return exe, nil
 }
 

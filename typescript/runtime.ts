@@ -45,7 +45,7 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
     }
   }
   if (local) {
-    const ready = Object.assign(prepared, { executable: await resolve(selection) })
+    const ready = Object.assign(prepared, { targetPlatform, executable: await resolve(selection) })
     await syncFonts({ platform: targetPlatform })
     return ready
   }
@@ -56,7 +56,7 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
     throw kernelMismatch(metadata.kernelVersion, item.version, prepared.profile)
   }
   // Do not advance profile metadata until the selected bundle has been verified.
-  const ready = Object.assign(prepared, { executable: await resolve(selection, item) })
+  const ready = Object.assign(prepared, { targetPlatform, executable: await resolve(selection, item) })
   prepared.kernel = { browserVersion: item.version, releaseChannel: channel }
   if (directory) {
     const next = { targetPlatform, kernelVersion: item.version }

@@ -7,6 +7,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { curl } from './city.js'
+import { Progress, stage } from './progress.js'
 import { errorCode } from './errors.js'
 import { host } from './host.js'
 import { compareVersions, selectRelease, type Release } from './releases.js'
@@ -204,9 +205,12 @@ export async function installRelease(item: Release): Promise<string> {
     const archive = path.join(staging, 'kernel.zip')
     const unpacked = path.join(staging, 'bundle')
     await mkdir(unpacked, { mode: 0o700 })
-    await download(item, archive)
+    const progress = new Progress(`kernel ${item.version} (${host})`, item.bytes)
+    await progress.track(archive, item.bytes, () => download(item, archive))
+    stage('Verifying kernel archive')
     if ((await stat(archive)).size !== item.bytes ||
         await sha256(archive) !== item.sha256) throw Error('INVALID_KERNEL_ARCHIVE')
+    stage('Extracting kernel')
     try {
       if (win) {
         if (!process.env.SystemRoot) throw Error('KERNEL_UNPACK_FAILED')
@@ -222,6 +226,7 @@ export async function installRelease(item: Release): Promise<string> {
     catch (error) { if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(errorCode(error) ?? '')) throw error }
     const exe = await check(dir, item)
     await cleanupKernels(kernels, path.basename(dir))
+    stage('Kernel ready')
     return exe
   } finally {
     try { await unlock?.() }

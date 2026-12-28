@@ -36,11 +36,19 @@ Cache location: `kernels/` under `ORBI_CACHE_ROOT`, or under `~/Library/Caches/O
 
 A trusted absolute `ORBI_RELEASE_MANIFEST` file takes precedence over the CDN and may point to alternate HTTPS archives or loopback HTTP fixtures. Treat it as executable input. Online manifests must use the exact versioned HTTPS paths above. Redirects are not followed. A network outage or HTTP 4xx/5xx can use a nonempty bundled manifest; malformed or empty online manifests never fall back. The bundled development manifests are empty. A managed installation requires a published entry or a trusted local manifest.
 
+## Download progress
+
+The SDK reports kernel transfers, verification, extraction and target font downloads on stderr. Progress measures bytes in the missing files, not the entire catalog. Interactive terminals update in place; redirected output uses occasional lines. Catalog checks, cache hits and background work are silent. Only the process downloading a payload reports it.
+
 ## Managed fonts
 
 Without a managed profile font directory, SDK launches ensure the selected platform catalog and font files exist under `~/.orbibrowser/fonts` (`ORBI_FONT_ROOT` overrides the root for tests). The layout is `fonts/<windows|mac|android>/catalog` (gzip-compressed JSON) plus flat font files. Catalog and font objects download from `https://download.orbibrowser.com/fonts/<platform>/catalog` and `/objects/<sha256>` (`ORBI_FONT_BASE_URL` overrides the origin for staging or loopback tests).
 
-Each launch fetches the latest catalog. Unchanged files are reused; missing or changed files download to `<name>.new`, are checked for exact size and SHA-256, and then replace the old file. Removed entries are deleted after the new catalog is atomically published. `catalog` is written last, so a failed download never exposes a catalog pointing at missing files. A complete local pack remains usable offline; an absent or incomplete pack fails before launching the kernel. The kernel independently loads and verifies `~/.orbibrowser/fonts/<platform>/catalog`.
+Each launch fetches the latest catalog for the resolved target platform, including the saved platform when reopening a profile. Unchanged files are reused; missing or changed files download to `<name>.new`, are checked for exact size and SHA-256, and then replace the old file. Removed entries are deleted after the new catalog is atomically published. `catalog` is written last, so a failed download never exposes a catalog pointing at missing files. A complete local pack remains usable offline; an absent or incomplete pack fails before launching the kernel. The kernel independently loads and verifies `~/.orbibrowser/fonts/<platform>/catalog`.
+
+After a successful launch, the SDK silently prefetches the other platforms that have no local catalog. This uses additional bandwidth and disk space. Set `ORBI_PREFETCH_FONTS=0` to disable it. Python and Node.js use a one-shot helper that can finish after the script exits. Go uses a goroutine that stops when the application exits. A failed prefetch does not affect the running browser. Selecting that platform later performs the normal full check.
+
+Processes sharing a cache coordinate by kernel bundle and by font platform. A foreground launch waits for the current writer, then checks the files again. A background worker skips busy platforms. Manifest and catalog requests can still occur per launch. Use separate profiles or temporary sessions for concurrent browsers; each running browser needs a license slot.
 
 ## `orbi` CLI and upgrades
 
