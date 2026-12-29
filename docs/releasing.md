@@ -4,6 +4,60 @@ A stable Git tag versions the Python package, Node.js package (including the CLI
 and Go module together. Kernel versions are independent. This workflow does not
 build browsers, upload fonts, change the CDN or use production licenses.
 
+Before tagging, follow [Core installation and upgrades](core.md#installation-and-upgrades) to verify and pin the five native executables. Tag builds and manual rehearsals both reject missing or inconsistent pins. Manual rehearsals build and verify the archives without publishing them.
+
+## Native Core portability gate
+
+Build from one source snapshot in clean target directories. Remap the checkout,
+dependency cache, home, temporary and toolchain roots to anonymous prefixes with
+`--remap-path-prefix`. For releases use a pinned toolchain with matching Rust
+sources and rebuild the standard library (`-Zbuild-std=std,panic_abort` with an
+explicit target and locked dependencies); application flags cannot rewrite a
+precompiled standard library. On MSVC keep only the PDB basename in the image.
+Use the target-specific Debian 11 sysroot for both Linux architectures, not
+the build host's libc.
+
+Run `python tools/core_portability.py ARTIFACTS` on the five final files before
+signing and again on the staged images. This offline screen checks known path
+patterns and GLIBC version strings, not arbitrary metadata or runtime support.
+On Linux also inspect version requirements and the dynamic section with
+`readelf -V -d`; reject GLIBC requirements above 2.31 and unexpected RPATH or
+RUNPATH entries. Exercise each architecture with actual glibc 2.31 runtime
+libraries and confirm their loaded paths; linker stubs are not runtime tests.
+Do not edit signed binaries to remove paths. Rebuild and repeat acceptance.
+
+## Independent stable catalog
+
+Build all five images with the same trusted ORBI_CORE_UPDATE_PUBLIC_KEY (32 raw Ed25519 public-key bytes encoded as 64 hex characters at compile time). Do not use a license signing key for updates. Only a new bootstrap or a change to the SDK contract needs an SDK release. Keep previously pinned artifacts available.
+
+1. Generate an unsigned payload with Python 3.11+: python tools/core_catalog.py payload.json --artifacts ARTIFACTS. On every subsequent publication pass --previous VERIFIED_ENVELOPE. Verify the previous envelope independently before using it. To withdraw a version use --revoke VERSION and select a remaining --latest VERSION. Do not reuse version identifiers.
+2. Have the authorized offline signer sign the exact payload bytes. Run python tools/core_catalog.py releases.json --seal payload.json SIGNATURE with the raw 64-byte detached signature. The tool wraps but does not verify signatures. Never put the payload workspace, signing material or detached signature directory in the upload tree.
+3. Stage only core/<version>/<native file> and core/releases.json. The operator checks signatures, expiry, immutable entries, sequence and all five new artifacts. Upload and verify images first, publish the envelope last. Recheck a clean installation and an upgrade. Test locally with python -B tests/core_updates.py (Unix, OpenSSL 3+, offline Cargo dependencies, SDK and fixture built).
+4. A new trust root needs a separately distributed bootstrap. Do not withdraw a bootstrap without a migration plan.
+
+### Offline signing helper
+
+On a dedicated signing Mac with Python 3.11+ and OpenSSL 3+, use a reviewed copy of the tools and the matching Core package metadata. Set up a private directory outside the repository with an encrypted PKCS#8 `private.p8`, `public.pem`, raw public key as `public.hex`, and an owner-only executable `bin/core-keychain` that supplies the passphrase to OpenSSL through a pipe. Keep recovery material separate from the encrypted backup.
+
+```sh
+python3 -B tests/test_core_sign.py
+python3 -B tools/sign_core.py IMAGES OUTPUT/core KEYS OPENSSL RECEIPTS --first --dry
+python3 -B tools/sign_core.py IMAGES OUTPUT/core KEYS OPENSSL RECEIPTS --previous PRIOR_ENVELOPE
+```
+
+Use `--first` instead of `--previous PRIOR_ENVELOPE` only for the initial release. A dry run does not check receipts or sign. Real signing requires a trusted `<host>.log` for each tested image with two lines: `PASS 20 launches + rejection + cleanup + public key <lowercase SHA-256 of the final executable>` and `PASS idle shutdown`. These records bind the operator's test results to the staged bytes; they are not independent attestations. Protect the build and receipt directories from modification.
+
+The signer validates the prior signature, checks the images, signs and verifies the new envelope, and creates a new output directory without publishing. Import only the generated `core` directory for operator review. Check the new sequence and verify the published bytes.
+
+There is no scheduled re-signing. Protocol 1 requires a signed expiry timestamp. The publisher uses 253402300799 (the last second of year 9999 UTC) for new stable catalogs. Older catalogs retain their signed deadlines. A one-time migration can publish only the catalog for the same version, after checking the original five images and receipts. It must preserve release and revocation data and increase the sequence. A second publication of that version is refused.
+
+## Native Core release order
+
+1. Use an independent Core version. Test each final binary under its native OS and CPU, including both cross-built architectures. Check executable format, signing where applicable, and the output of `orbi-core --version`.
+2. After release approval, stage immutable binaries at `core/<version>/orbi-core-<host>` (add `.exe` on Windows). Never overwrite a published version. Download each object back into an independent directory.
+3. Run `python tools/core_manifest.py ARTIFACTS CANDIDATE.json --readback FETCHED` with Python 3.11+. This checks file headers, sizes, and SHA-256 against the supplied readback. It does not perform networking, validate signatures or establish the source of those files.
+4. Only when changing the SDK bootstrap, review the candidate, copy it to both `contract/core.json` and `go/core.json`, then test installed SDK packages with empty and warm caches. Release the SDKs only after these checks. Keep older binary URLs available for rollback.
+
 ## One-time configuration
 
 1. Protect `main`, restrict creation of `v*` tags to release maintainers, and
