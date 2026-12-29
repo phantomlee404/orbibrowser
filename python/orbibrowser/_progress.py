@@ -27,9 +27,9 @@ class Progress:
         self.done = 0
         self.last = -10
         self.tty = bool(sys.stderr and sys.stderr.isatty())
-        self._show(0)
+        self.advance(0)
 
-    def _show(self, size):
+    def advance(self, size):
         percent = min(100, size * 100 // self.total)
         if percent <= self.last or (not self.tty and percent // 10 == self.last // 10):
             return
@@ -52,7 +52,7 @@ class Progress:
         def poll():
             while not stop.wait(.25):
                 try:
-                    self._show(self.done + min(size, file.lstat().st_size))
+                    self.advance(self.done + min(size, file.lstat().st_size))
                 except OSError:
                     pass
 
@@ -66,4 +66,17 @@ class Progress:
             if not self.quiet and self.tty and self.last < 100 and sys.exc_info()[0] is not None:
                 _write("\n")
         self.done += size
-        self._show(self.done)
+        self.advance(self.done)
+
+
+def resource_status(msg):
+    label = {"fonts": "Fonts", "kernel": "Kernel", "geoip": "GeoIP"}.get(msg.get("resource"))
+    action = msg.get("stage")
+    if not label or action not in ("checking", "waiting", "download", "verify", "extract", "ready", "failed"):
+        return
+    received, total = msg["received"], msg["total"]
+    detail = ""
+    if action == "download":
+        detail = f" {received * 100 // total}%" if total else f" {received} bytes"
+    prefix = "Waiting for shared " if msg.get("shared") and action not in ("ready", "failed") else ""
+    stage(f"{prefix}{label}: {action}{detail} ({msg['elapsed']}s)")

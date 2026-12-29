@@ -73,7 +73,7 @@ class ReleaseManifestTest(unittest.TestCase):
         result = self.cli(*flags, "--output-dir", self.output, "--go-manifest", go)
         self.assertEqual(self.source.read_bytes(), original)
         kernels = self.output / "kernels"
-        self.assertEqual(json.loads((kernels / "releases-v1.json").read_bytes()), result)
+        self.assertEqual(json.loads((kernels / "releases.json").read_bytes()), result)
         self.assertEqual(json.loads(go.read_bytes()), result)
         self.assertEqual(result["version"], 1)
         self.assertEqual(len(result["releases"]), 5)
@@ -88,7 +88,7 @@ class ReleaseManifestTest(unittest.TestCase):
                 executable=executable, executableSha256=hashlib.sha256(label.encode()).hexdigest(),
             ))
         self.cli(*flags, "--output-dir", self.output, error="empty or absent")
-        self.assertEqual(json.loads((kernels / "releases-v1.json").read_bytes()), result)
+        self.assertEqual(json.loads((kernels / "releases.json").read_bytes()), result)
 
     def test_partial_merge_legacy_aliases_and_numeric_order(self):
         older = "159.0.8154.112.9"
@@ -100,7 +100,7 @@ class ReleaseManifestTest(unittest.TestCase):
         self.assertEqual(result["releases"][0]["executable"], "chrome")
         self.assertEqual(result["releases"][1:], initial["releases"])
         self.assertEqual(len(list(self.output.rglob("*.zip"))), 1)
-        merged = self.output / "kernels/releases-v1.json"
+        merged = self.output / "kernels/releases.json"
         self.assertEqual(self.cli(*args, source=merged), result)
         update = self.cli("--mac-x64", self.archive("mac-x64"), source=merged)
         self.assertEqual([r["version"] for r in update["releases"]], [VERSION, VERSION, older, older])

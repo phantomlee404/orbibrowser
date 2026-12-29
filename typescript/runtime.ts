@@ -4,8 +4,9 @@ import {
 } from './environment.js'
 import type { PreparedLaunch } from './internal.js'
 import type { ReleaseChannel } from './types.js'
-import { executable } from './kernel.js'
-import { syncFonts } from './fonts.js'
+import { coreCall } from './core.js'
+import { executable, cacheRoot } from './kernel.js'
+import { syncFonts, fontRoot } from './fonts.js'
 import { compareVersions, selectRelease } from './releases.js'
 
 async function requestedKernelVersion(selection: string, releaseChannel: ReleaseChannel) {
@@ -13,7 +14,7 @@ async function requestedKernelVersion(selection: string, releaseChannel: Release
   catch { return selection }
 }
 
-export async function prepareRuntime(prepared: PreparedLaunch, resolve = executable) {
+export async function prepareRuntime(prepared: PreparedLaunch, resolve = executable, shared = false) {
   const directory = prepared.directory
   const metadata = directory ? await readEnvironment(directory) : null
   const requestedPlatform = prepared.request.stableOptions.platform
@@ -31,6 +32,11 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
   const environmentMajor = metadata ? kernelMajor(metadata.kernelVersion) : legacy ? legacy.major : null
   const environmentDisplay = metadata ? metadata.kernelVersion : legacy ? legacy.version : null
 
+  const fonts = () => shared ? coreCall('runtime.fonts', {
+    root: fontRoot(), platform: targetPlatform,
+    base: process.env.ORBI_FONT_BASE_URL ?? 'https://download.orbibrowser.com',
+    prefetch: process.env.ORBI_PREFETCH_FONTS !== '0'
+  }) : syncFonts({ platform: targetPlatform })
   const selection = prepared.kernel
   const requested = selection.browserVersion
   const channel = selection.releaseChannel ?? 'stable'
@@ -46,7 +52,7 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
   }
   if (local) {
     const ready = Object.assign(prepared, { targetPlatform, executable: await resolve(selection) })
-    await syncFonts({ platform: targetPlatform })
+    await fonts()
     return ready
   }
   const item = await selectRelease({
@@ -56,7 +62,9 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
     throw kernelMismatch(metadata.kernelVersion, item.version, prepared.profile)
   }
   // Do not advance profile metadata until the selected bundle has been verified.
-  const ready = Object.assign(prepared, { targetPlatform, executable: await resolve(selection, item) })
+  const ready = Object.assign(prepared, { targetPlatform, executable: shared
+    ? await coreCall<string>('runtime.kernel', { root: cacheRoot(), item })
+    : await resolve(selection, item) })
   prepared.kernel = { browserVersion: item.version, releaseChannel: channel }
   if (directory) {
     const next = { targetPlatform, kernelVersion: item.version }
@@ -65,6 +73,6 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
       await writeEnvironment(directory, next)
     }
   }
-  await syncFonts({ platform: targetPlatform })
+  await fonts()
   return ready
 }

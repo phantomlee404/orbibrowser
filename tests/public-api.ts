@@ -1,7 +1,7 @@
 // Compile against the package's exported declarations, not the source modules.
 import { connect, installKernel, launch } from 'orbibrowser'
 import type { BrowserInstance, KernelOptions, LaunchOptions } from 'orbibrowser'
-import type contract from '../contract/options-v1.json'
+import type contract from '../contract/options.json'
 
 type Contract = typeof contract
 type Keys = keyof Contract['stableOptions'] | keyof Contract['runtime'] | keyof Contract['sdk']

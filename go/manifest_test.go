@@ -103,7 +103,7 @@ func TestRemoteManifest(t *testing.T) {
 			transport := manifestTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				deadline, ok := r.Context().Deadline()
-				if r.Method != "GET" || r.URL.String() != "https://download.orbibrowser.com/kernels/releases-v1.json" || !ok || time.Until(deadline) > 10*time.Second {
+				if r.Method != "GET" || r.URL.String() != "https://download.orbibrowser.com/kernels/releases.json" || !ok || time.Until(deadline) > 10*time.Second {
 					t.Fatalf("unexpected request: %s", r.URL)
 				}
 				if tc.status == 0 {

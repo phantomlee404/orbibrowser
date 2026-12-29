@@ -21,6 +21,8 @@ With protocol v2, the launch service receives a temporary public key, installati
 | Error | What to check |
 | --- | --- |
 | `INVALID_LICENSE` | Check for a revoked key, extra spaces or the wrong environment. |
+| `INVALID_GRANT` | The signed authorization was not accepted. Check system time and the browser version. This is not necessarily a key format error. |
+| `LICENSE_UNAVAILABLE` | Check service reachability and proxy settings. Report the time and error code, not the key. |
 | `SUBSCRIPTION_INACTIVE` | Check the review status and expiration date in your account. |
 | `ACCOUNT_SUSPENDED` | Contact support. Do not include your key in the message. |
 | `CONCURRENCY_LIMIT` | Close an unused browser or check active sessions under Usage. |
@@ -31,7 +33,7 @@ A persistent profile ID is a digest of its normalized name. Like the installatio
 
 ## Downloads
 
-Managed launches can fetch a version manifest, a native browser archive and a font catalog or individual font objects. After launch, the SDK also prefetches missing packs for other platforms in the background unless you set `ORBI_PREFETCH_FONTS=0`. Hosts serving those requests see the connecting IP and requested paths. See [distribution](distribution.md) for locations and local overrides.
+Managed launches can fetch a pinned Core executable, a version manifest, a native browser archive and a font catalog or individual font objects. After target font preparation, Core can also prefetch missing packs for other platforms in the background unless you set `ORBI_PREFETCH_FONTS=0`. Hosts serving those requests see the connecting IP and requested paths. See [distribution](distribution.md) for locations and local overrides.
 
 ## Network settings and GeoIP (Python and Node.js)
 
@@ -41,9 +43,9 @@ HTTP and HTTPS support Basic authentication with `proxy={"server": server, "user
 
 The SDK supplies credentials to system curl through standard input and to the browser through the private launch channel. They apply only to this run. Exit checks and proxied authorization use the same credentials. A rejected exit check returns `PROXY_EXIT_UNAVAILABLE`. Without a check, authentication failures surface on navigation.
 
-`geoip` is off by default. Enabling it requires a fixed proxy and the optional database dependency. Install the Python `geoip` extra or Node.js `mmdb-lib` to enable it. The SDK queries `https://api.ipify.org/` through the configured proxy and looks up the observed address locally. A proxied session using custom or omitted WebRTC settings also checks the exit when GeoIP is off. With GeoIP off and native or disabled WebRTC, the SDK skips this check. It doesn't probe the host's direct address. The browser checks the address format and rejects conflicting settings; it does not independently attest the exit.
+`geoip` is off by default. Enabling it requires a fixed proxy. The Rust Core reads the database; the launch path does not require a separate language decoder. The SDK queries `https://api.ipify.org/` through the configured proxy and looks up the observed address locally. A proxied session using custom or omitted WebRTC settings also checks the exit when GeoIP is off. With GeoIP off and native or disabled WebRTC, the SDK skips this check. It doesn't probe the host's direct address. The browser checks the address format and rejects conflicting settings; it does not independently attest the exit.
 
-Both SDKs share `ORBI_CACHE_ROOT/geoip/GeoLite2-City.cache`. Cache roots default to `~/Library/Caches/OrbiBrowser` and `%LOCALAPPDATA%\OrbiBrowser\Cache`. The first lookup downloads the database using system curl on the host network. After 23 days from the database build and at least a day since the last write, the SDK can refresh in the background. At 30 days, the SDK rechecks under a shared lock, removes the expired copy and downloads a replacement before use. Failure returns `GEOIP_UNAVAILABLE`. Remove old caches when you stop using the SDK; there is no resident cleanup service.
+Both SDKs share `ORBI_CACHE_ROOT/geoip/GeoLite2-City.cache`. Cache roots default to `~/Library/Caches/OrbiBrowser` on Unix and `%LOCALAPPDATA%\OrbiBrowser\Cache` on Windows. The first lookup downloads the database using system curl on the host network. With a valid cache, a lookup returns local results immediately and can trigger a background refresh once 24 hours have passed. After a lookup, a live Core also checks the last active cache directory on a minute timer while clients are connected. The timer retains no IP and does not keep Core alive. A later lookup catches up once after downtime. A server ETag enables conditional requests. If a mirror has no validator a check may transfer the whole database. Failed attempts back off from 15 minutes up to six hours. Once the database build reaches 30 days of age, Core will not use it, regardless of the last successful check. Missing or expired data requires a successful download, or the caller receives `GEOIP_UNAVAILABLE`. Remove old caches when you stop using the SDK.
 
 Updates check the digest, database type, metadata and build version before atomic replacement. The embedded checksum detects corruption; it isn't a publisher signature.
 

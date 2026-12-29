@@ -24,7 +24,7 @@
   "files": [
     "dist/typescript/*.js",
     "dist/typescript/*.d.ts",
-    "dist/cli/index.js",
+    "dist/cli/*.js",
     "contract/*.json",
     "docs"
   ],
@@ -35,9 +35,6 @@
     "@types/node": "22.20.8",
     "playwright-core": "1.66.1",
     "typescript": "5.9.3"
-  },
-  "optionalDependencies": {
-    "mmdb-lib": "3.0.5"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

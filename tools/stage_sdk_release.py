@@ -8,6 +8,8 @@ import tarfile
 import tempfile
 import tomllib
 
+from core_manifest import check_pins
+
 NUMBER = r"(?:0|[1-9][0-9]*)"
 TAG = re.compile(rf"v({NUMBER}\.{NUMBER}\.{NUMBER})")
 MODULE = "github.com/phantomlee404/orbibrowser/go"
@@ -39,8 +41,10 @@ def stage(tag: str, target: Path) -> None:
             root["name"] != pkg["name"] or locked["name"] != pkg["name"] or
             (target / "go/go.mod").read_text().splitlines()[0] != f"module {MODULE}"):
         raise ValueError("unexpected package identity")
-    if (target / "contract/releases-v1.json").read_bytes() != (target / "go/releases-v1.json").read_bytes():
+    if (target / "contract/releases.json").read_bytes() != (target / "go/releases.json").read_bytes():
         raise ValueError("embedded release manifests differ")
+
+    check_pins(target)
 
     current = f'version = "{py["version"]}"'
     if source.count(current) != 1:

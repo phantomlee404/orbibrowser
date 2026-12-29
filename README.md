@@ -2,6 +2,22 @@
 
 Launch a local Chromium browser from **Python, TypeScript / JavaScript or Go**. Start with a clean profile, keep one by name, or reconnect from a different language using the same Chrome DevTools Protocol (CDP) endpoint.
 
+Python, Node.js and Go share [Orbi Core](docs/core.md), a local process manager. This checkout pins Core 0.2.1 for five platforms. If no local Core is selected, the SDK downloads and verifies it on first use. To preinstall it, run `orbi core install`.
+
+## Install a release
+
+For a published release, choose **one** of the commands below. The Python and Node.js examples use Playwright; the Go example uses Rod. Run the Go command inside a Go module.
+
+| Runtime | Install from the registry |
+| --- | --- |
+| Python 3.10+ | `python -m pip install orbibrowser playwright` |
+| Node.js 22+ | `npm install orbibrowser playwright-core` |
+| Go 1.23+ | `go get github.com/phantomlee404/orbibrowser/go@latest github.com/go-rod/rod@v0.116.2` |
+
+If the release you need is not published yet, use the source instructions below. The first launch may download Core, the native browser and fonts. On slow connections, [install the browser separately](docs/distribution.md#standalone-installation) before launching. Closing the browser does not remove the shared download cache.
+
+**Ubuntu 24.04:** If the browser exits before it opens, check [Linux sandbox requirements](docs/distribution.md#linux-sandbox-requirements). A successful download does not prove the host permits startup.
+
 ## Test results
 
 The three examples below opened `https://example.com` on **OrbiBrowser 159 · macOS arm64 · development build**.
@@ -19,9 +35,9 @@ The three examples below opened `https://example.com` on **OrbiBrowser 159 · ma
 
 ## Print a page title
 
-The [MIT license](LICENSE) covers the SDKs and CLI. The browser is distributed separately. Use a matching OrbiBrowser build, not the browser bundled with your automation framework. Until your build is available for managed download, set `ORBI_EXECUTABLE_PATH` to its absolute path. See [browser setup](docs/distribution.md) and [data handling](docs/privacy.md).
+The [MIT license](LICENSE) covers the SDKs, CLI and [Rust Core source](core/). The browser kernel is distributed separately and is not covered by this license. Use a matching OrbiBrowser build, not the browser bundled with your automation framework. The SDK selects a compatible kernel on first launch. To use an unpacked build instead, set `ORBI_EXECUTABLE_PATH` to its absolute executable path. See [browser setup](docs/distribution.md) and [data handling](docs/privacy.md).
 
-For Python and Node.js, clone the repository and run the install commands from its **parent directory**:
+**From source only:** For Python and Node.js, clone the repository and run the source install commands from its **parent directory**. Skip these installation steps if you used the registry.
 
 ```sh
 git clone https://github.com/phantomlee404/orbibrowser.git
@@ -29,7 +45,7 @@ git clone https://github.com/phantomlee404/orbibrowser.git
 
 ### Python · Playwright
 
-Python 3.10+. Install with `python -m pip install ./orbibrowser playwright`.
+From source, install with `python -m pip install ./orbibrowser playwright`.
 
 ```python
 from orbibrowser import launch
@@ -44,7 +60,7 @@ with launch() as instance, sync_playwright() as pw:
 
 ### TypeScript / JavaScript · Playwright
 
-Use Node.js 22+. Build the checkout once, then install it in your project:
+From source, build the checkout once, then install it in your project:
 
 ```sh
 npm ci --prefix ./orbibrowser
@@ -70,7 +86,7 @@ try {
 
 ### Go · Rod
 
-Go 1.23+. In your Go module, run `go get github.com/phantomlee404/orbibrowser/go@main github.com/go-rod/rod@v0.116.2`.
+To use the development branch instead of a release, run `go get github.com/phantomlee404/orbibrowser/go@main github.com/go-rod/rod@v0.116.2`.
 
 ```go
 package main

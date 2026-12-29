@@ -1,0 +1,26 @@
+{
+  "protocol": 1,
+  "version": "0.2.1",
+  "targets": {
+    "darwin-arm64": {
+      "bytes": 2920944,
+      "sha256": "449122a1aedf1dcc5864b326b2dedb43af1e69aa9455789d1421e99986be007c"
+    },
+    "darwin-x64": {
+      "bytes": 3003472,
+      "sha256": "37823a25332eb459f3fa032d52177342927e1033ee34db6d166cb798bb1337c4"
+    },
+    "win32-x64": {
+      "bytes": 2455040,
+      "sha256": "0c18203679cbe6fed1727689c82fe3dd18dc997ffc52fc70fcfa233c5344ec58"
+    },
+    "linux-x64": {
+      "bytes": 3342408,
+      "sha256": "2cc764f72dd94dc67139886f03bf45a1e959a09ff0ffc70004b27aacbd856cd2"
+    },
+    "linux-arm64": {
+      "bytes": 3444960,
+      "sha256": "bc8c56e15c7606fcd868bc69a7c0743a2caa8bee83f1fa9156a1af846029a588"
+    }
+  }
+}

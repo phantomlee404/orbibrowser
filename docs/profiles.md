@@ -84,9 +84,9 @@ For the reverse direction use `await launch({ profile: 'work', detached: true })
 
 ## Lifecycle
 
-The SDK creates a per-launch Unix socket or Windows named pipe before starting Chromium. The browser verifies the service process. The SDK checks a random token before sending launch data, then checks the process and request IDs in the receipt. The browser generates configuration in memory. The local handshake is separate from license verification. Do not log the normalized launch object or put it in profile metadata or command-line arguments.
+[Orbi Core](core.md) creates a per-launch Unix socket or Windows named pipe before starting Chromium. The browser verifies the service process. Core checks a random token before sending launch data, then checks the process and request IDs in the receipt. The browser generates configuration in memory. The local handshake is separate from license verification. Do not log the normalized launch object or put it in profile metadata or command-line arguments.
 
-Python and Node.js use a separate cleanup process for temporary profiles. Go closes the browser through its private pipe and removes the owned temporary directory on `Close()`. Always defer `Close()` for ordinary Go launches: abrupt program termination closes the pipe but can leave temporary files.
+With Core, a private connection owns each ordinary instance. Core reaps the browser and removes its verified temporary directory when the connection ends, including after an SDK crash. No per-browser cleanup program is required. Named profiles are never deleted by this path. A Playwright client disconnect does not release SDK ownership. Close the SDK instance explicitly and wait for completion.
 
 | Operation | Python | Node.js | Go |
 | --- | --- | --- | --- |

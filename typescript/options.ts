@@ -13,7 +13,8 @@ interface NormalizedRequest {
   seed?: string
 }
 
-const contract: Contract = JSON.parse(readFileSync(new URL('../../contract/options-v1.json', import.meta.url), 'utf8'))
+const contract: Contract = JSON.parse(readFileSync(new URL('../../contract/options.json', import.meta.url), 'utf8'))
+if ((contract as Contract & {version:number}).version !== 1) throw Error("INVALID_OPTIONS_SCHEMA")
 const fields = new Map<string, { section: keyof Contract; kind: unknown }>()
 for (const section of ['stableOptions', 'runtime', 'sdk'] as const) {
   for (const [name, kind] of Object.entries(contract[section])) fields.set(name, { section, kind })

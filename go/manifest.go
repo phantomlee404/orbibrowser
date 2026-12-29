@@ -20,11 +20,11 @@ import (
 
 const (
 	releaseBase        = "https://download.orbibrowser.com/kernels/"
-	releaseManifestURL = releaseBase + "releases-v1.json"
+	releaseManifestURL = releaseBase + "releases.json"
 	manifestLimit      = 2 << 20
 )
 
-//go:embed releases-v1.json
+//go:embed releases.json
 var embeddedReleaseManifest []byte
 
 type releaseItem struct {
@@ -127,6 +127,10 @@ func readManifest(r io.Reader) ([]byte, error) {
 func fetchManifest(transport http.RoundTripper) ([]byte, error) {
 	client := http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: noReleaseRedirect}
 	res, err := client.Get(releaseManifestURL)
+	if err == nil && res.StatusCode == http.StatusNotFound {
+		res.Body.Close()
+		res, err = client.Get(releaseBase + "releases-v1.json")
+	}
 	if err != nil {
 		return nil, errManifestUnavailable
 	}
@@ -165,6 +169,7 @@ func loadReleases(override string, fallback []byte, transport http.RoundTripper)
 		return parseReleases(data, true)
 	}
 	// A malformed or empty publisher response is never an offline signal.
+	stage("Checking kernel releases")
 	data, err := fetchManifest(transport)
 	if errors.Is(err, errManifestUnavailable) {
 		items, parseErr := parseReleases(fallback, false)

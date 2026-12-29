@@ -95,13 +95,15 @@ instance.close()
     // browser can have published a session; no host-side cleanup runs.
     const interrupted = await python(`
 import os
-from orbibrowser import _cdp, launch
-ready = _cdp.CDPInstance._ready
-def interrupt(instance, directory):
-    ready(instance, directory)
-    print(instance.pid, instance.ws_endpoint, flush=True)
-    os._exit(0)
-_cdp.CDPInstance._ready = interrupt
+from orbibrowser import _core, launch
+call = _core._Link.call
+def after_publication(link, method, *args, **kwargs):
+    result = call(link, method, *args, **kwargs)
+    if method == "browser.launch":
+        print(result["pid"], result["wsEndpoint"], flush=True)
+        os._exit(0)
+    return result
+_core._Link.call = after_publication
 launch(profile="interrupted", detached=True)
 `)
     const [pid, endpoint] = interrupted.stdout.trim().split(' ')

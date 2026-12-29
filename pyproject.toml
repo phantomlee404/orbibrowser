@@ -10,7 +10,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["websocket-client==1.9.2"]
+dependencies = []
 
 [project.urls]
 Homepage = "https://orbibrowser.com/"
@@ -18,14 +18,15 @@ Repository = "https://github.com/phantomlee404/orbibrowser"
 Issues = "https://github.com/phantomlee404/orbibrowser/issues"
 
 [project.optional-dependencies]
-geoip = ["maxminddb==3.3.0"]
+geoip = []  # Compatibility extra: Core now owns database decoding.
 test = ["playwright==1.65.3"]
 
 [tool.hatch.build.targets.sdist]
 include = [
   "/python/orbibrowser/**/*.py",
-  "/contract/options-v1.json",
-  "/contract/releases-v1.json",
+  "/contract/core.json",
+  "/contract/options.json",
+  "/contract/releases.json",
   "/README.md",
   "/LICENSE",
   "/pyproject.toml",
@@ -35,5 +36,6 @@ include = [
 packages = ["python/orbibrowser"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"contract/options-v1.json" = "orbibrowser/options-v1.json"
-"contract/releases-v1.json" = "orbibrowser/releases-v1.json"
+"contract/options.json" = "orbibrowser/options.json"
+"contract/releases.json" = "orbibrowser/releases.json"
+"contract/core.json" = "orbibrowser/core.json"

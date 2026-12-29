@@ -17,7 +17,7 @@ type cacheGuard struct {
 func acquireGuard(path, label string, shared, background, kernel bool) (*cacheGuard, error) {
 	timeout, timeoutCode, invalid := 630*time.Second, "FONT_SYNC_TIMEOUT", "INVALID_FONT_ROOT"
 	if kernel {
-		timeout, timeoutCode, invalid = 930*time.Second, "KERNEL_INSTALL_TIMEOUT", "INVALID_KERNEL_CACHE"
+		timeout, timeoutCode, invalid = kernelDownloadMax+330*time.Second, "KERNEL_INSTALL_TIMEOUT", "INVALID_KERNEL_CACHE"
 	}
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return nil, errors.New(invalid)

@@ -11,10 +11,10 @@ export class Progress {
 
   constructor(private label: string, private total: number,
     private publish: (value: number) => void, private quiet = false) {
-    if (total > 0) this.show(0)
+    if (total > 0) this.advance(0)
   }
 
-  private show(size: number) {
+  advance(size: number) {
     const percent = Math.min(100, Math.floor(size * 100 / this.total))
     const tty = process.stderr.isTTY
     if (percent <= this.last || (!tty && Math.floor(this.last / 10) === Math.floor(percent / 10))) return
@@ -30,13 +30,13 @@ export class Progress {
 
   async track(file: string, size: number, transfer: () => Promise<void>) {
     const timer = setInterval(() => {
-      try { this.show(this.done + Math.min(size, lstatSync(file).size)) }
+      try { this.advance(this.done + Math.min(size, lstatSync(file).size)) }
       catch { /* curl may not have created the output yet. */ }
     }, 250)
     try {
       await transfer()
       this.done += size
-      this.show(this.done)
+      this.advance(this.done)
     } catch (error) {
       if (!this.quiet && process.stderr.isTTY && this.last < 100) process.stderr.write('\n')
       throw error

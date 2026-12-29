@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from ._city import CURL, FLAGS
 from ._host import HOST, HOST_LABELS
-from ._guard import cache_guard
+from ._guard import KERNEL_DOWNLOAD_SECONDS, cache_guard
 from ._progress import Progress, stage
 
 _WIN = os.name == "nt"
@@ -36,19 +36,19 @@ def _digest(file):
 
 
 def _bundled_manifest():
-    path = Path(__file__).resolve().with_name("releases-v1.json")
+    path = Path(__file__).resolve().with_name("releases.json")
     if not path.is_file():
-        path = path.parents[2] / "contract/releases-v1.json"
+        path = path.parents[2] / "contract/releases.json"
     return path.read_bytes()
 
 
-def _fetch_manifest():
+def _fetch_manifest(file="releases.json"):
     # Only transport failures and unavailable services may use the bundled copy.
     try:
         response = subprocess.run([
             CURL, "-q", "--silent", "--proto", "=https", "--max-redirs", "0",
             "--max-time", "10", "--max-filesize", str(_MAX_MANIFEST),
-            "--write-out", "%{http_code}", "--url", f"{_CDN}/releases-v1.json",
+            "--write-out", "%{http_code}", "--url", f"{_CDN}/{file}",
         ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=FLAGS, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -56,6 +56,8 @@ def _fetch_manifest():
     # curl uses exit code 63 when the advertised or received file exceeds the limit.
     if response.returncode == 63 or len(body) > _MAX_MANIFEST or status.startswith(b"3"):
         raise ValueError("INVALID_RELEASE_MANIFEST")
+    if not response.returncode and status == b"404" and file == "releases.json":
+        return _fetch_manifest("releases-v1.json")
     if response.returncode or status.startswith((b"4", b"5")):
         return None
     if status != b"200":
@@ -105,6 +107,7 @@ def _releases():
         except OSError:
             raise ValueError("INVALID_RELEASE_MANIFEST") from None
     else:
+        stage("Checking kernel releases")
         raw = _fetch_manifest()
         if raw is None:
             fallback = True
@@ -313,10 +316,11 @@ def _install(item):
             with progress.track(archive, item["bytes"]):
                 try:
                     response = subprocess.run([
-                        CURL, "-q", "--silent", "--fail", "--globoff", *protocols, "--max-time", "600",
+                        CURL, "-q", "--silent", "--fail", "--globoff", *protocols,
+                        "--speed-limit", "1", "--speed-time", "120", "--max-time", str(KERNEL_DOWNLOAD_SECONDS),
                         "--max-filesize", str(item["bytes"]), "--output", archive, "--write-out",
                         "%{http_code}", "--config", "-"], input=config.encode(), stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL, check=True, creationflags=FLAGS, timeout=605)
+                        stderr=subprocess.DEVNULL, check=True, creationflags=FLAGS, timeout=KERNEL_DOWNLOAD_SECONDS + 5)
                 except (OSError, subprocess.SubprocessError):
                     raise RuntimeError("KERNEL_DOWNLOAD_FAILED") from None
                 if response.stdout != b"200":

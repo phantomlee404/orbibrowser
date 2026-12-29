@@ -1,10 +1,12 @@
+import { stage } from './progress.js'
 import { execFile } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isIP } from 'node:net'
 import type { Observation, PreparedLaunch } from './internal.js'
 import type { RuntimeOptions } from './types.js'
-import { cityReader, curl, type CityRecord } from './city.js'
+import { coreCall } from './core.js'
+import { geoRoot, curl, type CityRecord } from './city.js'
 import { normalizeOptions } from './options.js'
 import { licenseOptions } from './license.js'
 
@@ -159,12 +161,11 @@ export async function prepareLaunch(options: unknown = {}): Promise<PreparedLaun
   const authorize = await licenseOptions(licenseKey ?? process.env.ORBI_LICENSE_KEY, licenseRoute, proxy)
   const observation: Observation = {}
   if (proxy && (geoip || (stableOptions.webrtc ?? 'custom') === 'custom')) {
-    const db = geoip && await cityReader()
+    if (geoip) stage('GeoIP: checking proxy exit')
     observation.exitIp = await probe(proxy)
-    if (db) {
-      try { Object.assign(observation, cityFields(db.get(observation.exitIp))) }
-      catch { throw Error('GEOIP_UNAVAILABLE') }
-    }
+    if (geoip) Object.assign(observation, await coreCall('runtime.geoip', {
+      root: geoRoot(), ip: observation.exitIp
+    }))
   }
   return { headless, request: { ...request, observation }, args, startupUrls, kernel, authorize }
 }

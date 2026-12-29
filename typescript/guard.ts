@@ -5,6 +5,9 @@ import { tryLock } from 'fs-native-extensions'
 import { errorCode } from './errors.js'
 import { stage } from './progress.js'
 
+// Some filesystems do not expose intermediate sizes while curl writes.
+export const kernelDownloadSeconds = 3600
+
 // Lock byte 0 (whole-file advisory flock on macOS). Byte 1 stores 1 + percent
 // (0 = idle). Closing the descriptor, including on process death, releases it.
 export async function cacheGuard(file: string, label: string,
@@ -18,7 +21,7 @@ export async function cacheGuard(file: string, label: string,
   try {
     const info = await handle.stat()
     if (!info.isFile() || info.nlink !== 1) throw Error(invalid)
-    const timeout = kernel ? 930000 : 630000
+    const timeout = kernel ? (kernelDownloadSeconds + 330) * 1000 : 630000
     let deadline = performance.now() + timeout
     let last = 0
     const status = Buffer.alloc(1)
