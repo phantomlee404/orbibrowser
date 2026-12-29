@@ -40,6 +40,16 @@ Cache location: `kernels/` under `ORBI_CACHE_ROOT`, or under `~/Library/Caches/O
 
 A trusted absolute `ORBI_RELEASE_MANIFEST` file takes precedence over the CDN and may point to alternate HTTPS archives or loopback HTTP fixtures. Treat it as executable input. Online manifests must use the exact versioned HTTPS paths above. Redirects are not followed. A network outage or HTTP 4xx/5xx can use a nonempty bundled manifest; malformed or empty online manifests never fall back. The SDK includes a snapshot of the release manifest. Only builds listed in that snapshot are available through this fallback. A managed installation requires a published entry or a trusted local manifest.
 
+## Linux sandbox requirements
+
+Run the browser as an ordinary user. On systems such as Ubuntu 24.04, AppArmor may restrict the user namespaces Chromium needs for its sandbox. A verified download can still exit before the SDK receives a debugging endpoint. Ask the administrator to check for an AppArmor denial for the browser at the time of the failure. An early exit alone is not enough to diagnose this.
+
+If the host requires an application profile, have the administrator verify the release archive and executable against the published digests, install the entire bundle in a fixed, administrator-owned directory, and review a profile for that exact executable. Neither the binary nor its parent directories and libraries should be writable by ordinary users. Do not grant broad permissions to a user-writable cache, disable system protections or turn off the browser sandbox.
+
+Set `ORBI_EXECUTABLE_PATH` to the absolute path of the installed executable. Do not combine this override with a kernel selector or channel. The administrator must manage kernel upgrades and review the profile if the executable path changes. The SDK does not install system policy.
+
+See the [Ubuntu release notes](https://documentation.ubuntu.com/release-notes/24.04/) and the [Chromium sandbox notes](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
+
 ## Download progress
 
 A launch waits for the selected kernel, target fonts and any required GeoIP database. It does not return a half-ready browser. Python blocks the calling thread, Go the calling goroutine, and Node.js keeps the launch promise pending. For Node.js, `await launch()` does not block the event loop.

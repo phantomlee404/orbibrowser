@@ -16,6 +16,8 @@ For a published release, choose **one** of the commands below. The Python and No
 
 If the release you need is not published yet, use the source instructions below. The first launch may download Core, the native browser and fonts. On slow connections, [install the browser separately](docs/distribution.md#standalone-installation) before launching. Closing the browser does not remove the shared download cache.
 
+**Ubuntu 24.04:** If the browser exits before it opens, check [Linux sandbox requirements](docs/distribution.md#linux-sandbox-requirements). A successful download does not prove the host permits startup.
+
 ## Test results
 
 The three examples below opened `https://example.com` on **OrbiBrowser 159 · macOS arm64 · development build**.
