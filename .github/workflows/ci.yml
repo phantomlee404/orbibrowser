@@ -32,14 +32,15 @@ jobs:
       - name: Install Python SDK and check embedded manifests
         run: |
           python -m pip install ".[test,geoip]"
-          cmp contract/releases-v1.json go/releases-v1.json
+          cmp contract/core.json go/core.json
+          cmp contract/releases.json go/releases.json
           python -I - <<'PY'
           from importlib.resources import files
           from pathlib import Path
           from unittest.mock import patch
           from orbibrowser import _kernel
 
-          for name in ("options-v1.json", "releases-v1.json"):
+          for name in ("core.json", "options.json", "releases.json"):
               if files("orbibrowser").joinpath(name).read_bytes() != Path("contract", name).read_bytes():
                   raise SystemExit(f"Packaged contract differs: {name}")
           # Apply the SDK's public URL and release checks without contacting the CDN.
@@ -71,3 +72,18 @@ jobs:
           go mod verify
           go test -mod=readonly ./...
           go vet -mod=readonly ./...
+
+      - name: Test local Core and cross-language lifecycle
+        run: |
+          cargo fmt --manifest-path core/Cargo.toml --check
+          cargo test --manifest-path core/Cargo.toml --locked
+          cargo build --manifest-path core/Cargo.toml --locked --bins --examples
+          export ORBI_CORE_PATH="$PWD/core/target/debug/orbi-core"
+          export ORBI_CORE_HOME="$(mktemp -d)"
+          node --test tests/core.test.mjs
+          (cd go && go test -mod=readonly -race -count=1 -run TestCoreLifecycle ./...)
+          python -B tests/core_lifecycle.py --count 1000
+          python -B tests/core_bootstrap.py
+          python -B tests/core_updates.py
+          python -B tests/core_resources.py
+          python -B tests/core_faults.py

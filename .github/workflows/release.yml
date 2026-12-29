@@ -48,6 +48,7 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             git merge-base --is-ancestor HEAD origin/main
+            python -c 'from pathlib import Path; from tools.core_manifest import check_pins; check_pins(Path.cwd())'
             [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$(git rev-parse HEAD)" ]]
             if git show-ref --verify --quiet "refs/tags/go/$TAG"; then
               [[ "$(git rev-parse "refs/tags/go/$TAG^{commit}")" == "$(git rev-parse HEAD)" ]]
@@ -67,6 +68,7 @@ jobs:
           npm run build
           npm run test:types
           npm pack --ignore-scripts --pack-destination "$GITHUB_WORKSPACE/packages/npm"
+          python tools/check_sdk_archives.py "$GITHUB_WORKSPACE/packages/pypi" "$GITHUB_WORKSPACE/packages/npm"
           cd "$GITHUB_WORKSPACE/packages"
           test -f "npm/orbibrowser-${TAG#v}.tgz"
           test -f "pypi/orbibrowser-${TAG#v}.tar.gz"
