@@ -7,7 +7,7 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { curl } from './city.js'
-import { cacheGuard } from './guard.js'
+import { cacheGuard, kernelDownloadSeconds } from './guard.js'
 import { Progress, stage } from './progress.js'
 import { errorCode } from './errors.js'
 import { host } from './host.js'
@@ -87,7 +87,7 @@ async function waitLegacy(dir: string) {
   return undefined
 }
 
-function cacheRoot() {
+export function cacheRoot() {
   const xdg = process.env.XDG_CACHE_HOME
   const root = process.env.ORBI_CACHE_ROOT ?? (win
     ? path.join(process.env.LOCALAPPDATA ?? '', 'OrbiBrowser', 'Cache')
@@ -158,9 +158,10 @@ function download(item: Release, archive: string) {
     const fail = () => reject(Error('KERNEL_DOWNLOAD_FAILED'))
     // Private manifests may contain signed URLs. Keep the URL off the command line.
     const child = execFile(curl, ['-q', '--silent', '--fail', '--globoff', ...protocols,
-      '--max-time', '600', '--max-filesize', String(item.bytes),
+      '--speed-limit', '1', '--speed-time', '120',
+      '--max-time', String(kernelDownloadSeconds), '--max-filesize', String(item.bytes),
       '--output', archive, '--write-out', '%{http_code}', '--config', '-'],
-    { windowsHide: true, timeout: 605000 }, (error, status) => {
+    { windowsHide: true, timeout: (kernelDownloadSeconds + 5) * 1000 }, (error, status) => {
       if (error || status !== '200') fail()
       else resolve()
     })

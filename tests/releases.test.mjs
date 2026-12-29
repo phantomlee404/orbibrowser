@@ -45,7 +45,7 @@ test('CDN resolution uses numeric order and isolates exact pins, channels and ho
   await assert.rejects(selectRelease({ browserVersion: '159.0' }), /INVALID_KERNEL_VERSION/)
   assert.equal(fetch.mock.callCount(), 6)
   for (const { arguments: [url, options] } of fetch.mock.calls) {
-    assert.equal(url, base + '/releases-v1.json')
+    assert.equal(url, base + '/releases.json')
     assert.equal(options.redirect, 'manual')
     assert.ok(options.signal instanceof AbortSignal)
   }

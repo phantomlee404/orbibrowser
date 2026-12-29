@@ -1,14 +1,53 @@
 """Resolve environment metadata, kernel patch level and managed fonts before launch."""
 
 import os
+from concurrent.futures import Future
+from threading import Lock
 
 from ._environment import (
     default_target_platform, identity_target_platform, is_kernel_major, is_kernel_version,
     kernel_major, kernel_mismatch, legacy_kernel_version, parse_kernel_version, read_environment,
     TARGET_PLATFORMS, write_environment,
 )
-from ._fonts import sync_fonts
-from ._kernel import executable, select_release
+from ._fonts import sync_fonts, font_root
+from . import _core
+from ._kernel import executable, select_release, _cache_root
+
+
+# Multiple Python launch threads can otherwise hash the same font pack
+# concurrently before reaching Core. Share only an in-flight verification:
+# the next independent launch still checks the catalog and all file digests.
+_flights = {}
+_guard = Lock()
+
+
+def _reset_flights():
+    global _guard, _flights
+    _guard, _flights = Lock(), {}
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_flights)
+
+
+def _fonts(platform):
+    key = (platform, font_root(), os.environ.get("ORBI_FONT_BASE_URL"))
+    with _guard:
+        pending = _flights.get(key)
+        first = pending is None
+        if first:
+            pending = _flights[key] = Future()
+    if not first:
+        return pending.result()
+    try:
+        pending.set_result(sync_fonts(platform=platform))
+    except BaseException as error:
+        pending.set_exception(error)
+        raise
+    finally:
+        with _guard:
+            _flights.pop(key, None)
+    return pending.result()
 
 
 def _requested_version(selection, channel):
@@ -18,7 +57,17 @@ def _requested_version(selection, channel):
         return selection
 
 
-def prepare_runtime(prepared):
+def _sync(platform, shared):
+    if not shared:
+        return _fonts(platform)
+    return _core.call("runtime.fonts", {
+        "platform": platform, "root": str(font_root()),
+        "base": os.environ.get("ORBI_FONT_BASE_URL", "https://download.orbibrowser.com"),
+        "prefetch": os.environ.get("ORBI_PREFETCH_FONTS") != "0",
+    })
+
+
+def prepare_runtime(prepared, *, shared=False):
     directory = prepared.get("directory")
     metadata = read_environment(directory) if directory is not None else None
     requested_platform = prepared["request"]["stableOptions"].get("platform")
@@ -55,7 +104,7 @@ def prepare_runtime(prepared):
             raise kernel_mismatch(environment_display, display, profile)
     if local:
         prepared["executable"] = executable(selection)
-        sync_fonts(platform=target_platform)
+        _sync(target_platform, shared)
         return prepared
 
     if requested is None:
@@ -64,12 +113,14 @@ def prepare_runtime(prepared):
     if metadata and parse_kernel_version(item["version"])[2] < parse_kernel_version(environment_display)[2]:
         raise kernel_mismatch(environment_display, item["version"], profile)
     # The installer must use the exact entry resolved during this launch.
-    prepared["executable"] = executable(selection, release=item)
+    prepared["executable"] = (
+        _core.call("runtime.kernel", {"root": str(_cache_root()), "item": item})
+        if shared else executable(selection, release=item))
     prepared["kernel"] = {"browserVersion": item["version"], "releaseChannel": channel}
     if directory is not None:
         next_metadata = {"targetPlatform": target_platform, "kernelVersion": item["version"]}
         if (not metadata or metadata["targetPlatform"] != target_platform
                 or metadata["kernelVersion"] != item["version"]):
             write_environment(directory, next_metadata)
-    sync_fonts(platform=target_platform)
+    _sync(target_platform, shared)
     return prepared

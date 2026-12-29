@@ -185,8 +185,32 @@ func cleanupKernels(kernels, protectedName string) {
 	}
 }
 
+const (
+	kernelDownloadMax  = time.Hour
+	kernelDownloadIdle = 2 * time.Minute
+)
+
+// Observe actual reads rather than file sizes or rounded progress percentages.
+type kernelActivity struct {
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (a kernelActivity) Write(data []byte) (int, error) {
+	if len(data) > 0 {
+		a.timer.Reset(a.idle)
+	}
+	return len(data), nil
+}
+
 func downloadKernelArchive(item releaseItem, destination string, progress *downloadProgress) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
+	return transferKernelArchive(item, destination, progress, kernelDownloadIdle, kernelDownloadMax)
+}
+
+func transferKernelArchive(item releaseItem, destination string, progress *downloadProgress, idle, total time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), total)
+	timer := time.AfterFunc(idle, cancel)
+	defer timer.Stop()
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.URL, nil)
 	if err != nil {
@@ -205,8 +229,13 @@ func downloadKernelArchive(item releaseItem, destination string, progress *downl
 	if err != nil {
 		return errors.New("KERNEL_DOWNLOAD_FAILED")
 	}
-	written, copyErr := io.Copy(file, progress.reader(io.LimitReader(resp.Body, item.Bytes+1)))
+	body := io.TeeReader(io.LimitReader(resp.Body, item.Bytes+1), kernelActivity{timer, idle})
+	written, copyErr := io.Copy(file, progress.reader(body))
+	timer.Stop()
 	closeErr := file.Close()
+	if ctx.Err() != nil {
+		return errors.New("KERNEL_DOWNLOAD_FAILED")
+	}
 	if copyErr != nil || closeErr != nil || written != item.Bytes {
 		return errors.New("INVALID_KERNEL_ARCHIVE")
 	}

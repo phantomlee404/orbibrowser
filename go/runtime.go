@@ -1,6 +1,7 @@
 package orbibrowser
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -22,6 +23,10 @@ func requestedKernelVersion(selection, channel string) string {
 // metadata, resolve the kernel patch line, install it, persist metadata and
 // download/verify the target platform fonts before the browser starts.
 func prepareRuntime(o Options, directory string, temporary bool) (runtimeSelection, error) {
+	return prepareWith(nil, o, directory, temporary)
+}
+
+func prepareWith(ctx context.Context, o Options, directory string, temporary bool) (runtimeSelection, error) {
 	requestedPlatform := o.Platform
 	if requestedPlatform != "" && !validTargetPlatform(requestedPlatform) {
 		return runtimeSelection{}, errors.New("INVALID_TARGET_PLATFORM")
@@ -102,7 +107,7 @@ func prepareRuntime(o Options, directory string, temporary bool) (runtimeSelecti
 		if !isRegularFile(path) {
 			return runtimeSelection{}, errors.New("INVALID_EXECUTABLE_PATH")
 		}
-		if err := syncFontsOnly(targetPlatform); err != nil {
+		if err := runtimeFonts(ctx, targetPlatform); err != nil {
 			return runtimeSelection{}, err
 		}
 		return runtimeSelection{executable: path, platform: targetPlatform}, nil
@@ -131,7 +136,16 @@ func prepareRuntime(o Options, directory string, temporary bool) (runtimeSelecti
 		return runtimeSelection{}, errors.New("ENV_KERNEL_MISMATCH: environment kernel " + environment.KernelVersion +
 			", requested kernel " + item.Version + ". Persistent profiles cannot be downgraded.")
 	}
-	exe, err := installKernelItem(item)
+	var exe string
+	if ctx == nil {
+		exe, err = installKernelItem(item)
+	} else {
+		kernels, e := kernelCacheRoot()
+		if e != nil {
+			return runtimeSelection{}, e
+		}
+		err = resource(ctx, "runtime.kernel", object{"root": filepath.Dir(kernels), "item": item}, &exe)
+	}
 	if err != nil {
 		return runtimeSelection{}, err
 	}
@@ -143,13 +157,24 @@ func prepareRuntime(o Options, directory string, temporary bool) (runtimeSelecti
 			}
 		}
 	}
-	if _, err := syncFonts(targetPlatform); err != nil {
+	if err := runtimeFonts(ctx, targetPlatform); err != nil {
 		return runtimeSelection{}, err
 	}
 	return runtimeSelection{executable: exe, platform: targetPlatform}, nil
 }
 
-func syncFontsOnly(platform string) error {
+func runtimeFonts(ctx context.Context, platform string) error {
+	if ctx != nil {
+		root, err := validFontRoot()
+		if err != nil {
+			return err
+		}
+		base, _, err := fontBaseURL()
+		if err != nil {
+			return err
+		}
+		return resource(ctx, "runtime.fonts", object{"root": root, "base": base, "platform": platform, "prefetch": os.Getenv("ORBI_PREFETCH_FONTS") != "0"}, nil)
+	}
 	if _, err := syncFonts(platform); err != nil {
 		return err
 	}

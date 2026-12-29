@@ -2,10 +2,7 @@ package orbibrowser
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,34 +80,12 @@ func testAuthorizedChannel(t *testing.T, build string) {
 	if err != nil || again.device != a.device {
 		t.Fatal("device changed")
 	}
-	server, client := net.Pipe()
-	defer server.Close()
-	defer client.Close()
-	client.SetDeadline(time.Now().Add(5 * time.Second))
-	result := make(chan error, 1)
-	secret := nonce()
-	go func() { result <- exchange(context.Background(), server, secret, 42, "", Options{}, a, object{}) }()
-	for _, fragment := range []string{secret, "\x2a\x00\x00\x00", strings.Repeat("e", 64), string(byte(len(build))), build} {
-		if _, err = io.WriteString(client, fragment); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var size uint32
-	if err = binary.Read(client, binary.LittleEndian, &size); err != nil || size > 65536 {
+	grant, err := a.grant(context.Background(), strings.Repeat("e", 64), build, "-", false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	data := make([]byte, size)
-	if _, err = io.ReadFull(client, data); err != nil {
-		t.Fatal(err)
-	}
-	var frame object
-	if json.Unmarshal(data, &frame) != nil || strings.Contains(string(data), key) || frame["grant"].(object)["signature"] != sig {
-		t.Fatal("invalid grant frame")
-	}
-	reply, _ := json.Marshal(object{"version": 2, "browserPid": 42, "status": "published", "requestId": frame["requestId"]})
-	binary.Write(client, binary.LittleEndian, uint32(len(reply)))
-	client.Write(reply)
-	if err = <-result; err != nil {
-		t.Fatal(err)
+	data, err := json.Marshal(grant)
+	if err != nil || strings.Contains(string(data), key) || grant["signature"] != sig {
+		t.Fatal("invalid grant")
 	}
 }

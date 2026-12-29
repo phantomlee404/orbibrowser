@@ -34,6 +34,7 @@ test('download privacy: private query stays off argv and unpack errors omit path
       return
     }
     argv = args
+    assert.equal(options.timeout, 3605000)
     const stdin = new PassThrough()
     stdin.on('data', chunk => { input += chunk })
     writeFile(args[args.indexOf('--output') + 1], archive).then(() => done(null, '200'), done)
@@ -51,6 +52,9 @@ test('download privacy: private query stays off argv and unpack errors omit path
     await assert.rejects(sdk.installKernel(), e => e.message === 'KERNEL_UNPACK_FAILED')
     assert.ok(!argv.join(' ').includes('private-value'))
     assert.equal(argv[argv.indexOf('--config') + 1], '-')
+    assert.equal(argv[argv.indexOf('--speed-limit') + 1], '1')
+    assert.equal(argv[argv.indexOf('--speed-time') + 1], '120')
+    assert.equal(argv[argv.indexOf('--max-time') + 1], '3600')
     assert.equal(input, 'url = ' + JSON.stringify(url) + '\n')
   } finally {
     stub.mock.restore()

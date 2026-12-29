@@ -68,7 +68,7 @@ class DistributionTests(unittest.TestCase):
             with self.subTest(host=host), patch.object(kernel, "HOST", host):
                 self.assertEqual(kernel.select_release()["url"], release(host=host)["url"])
         cmd = self.run.call_args.args[0]
-        self.assertIn(CDN + "/releases-v1.json", cmd)
+        self.assertIn(CDN + "/releases.json", cmd)
         self.assertIn(str(2 << 20), cmd)
         self.assertEqual(cmd[cmd.index("--max-time") + 1], "10")
         self.assertNotIn("--location", cmd)
@@ -156,6 +156,10 @@ class DistributionTests(unittest.TestCase):
             if cmd[0] == kernel.CURL:
                 self.assertNotIn("private-value", " ".join(map(str, cmd)))
                 self.assertEqual(cmd[cmd.index("--config") + 1], "-")
+                self.assertEqual(cmd[cmd.index("--speed-limit") + 1], "1")
+                self.assertEqual(cmd[cmd.index("--speed-time") + 1], "120")
+                self.assertEqual(cmd[cmd.index("--max-time") + 1], "3600")
+                self.assertEqual(kwargs["timeout"], 3605)
                 self.assertEqual(kwargs["input"], ("url = " + json.dumps(url) + "\n").encode())
                 Path(cmd[cmd.index("--output") + 1]).write_bytes(data)
                 return response(b"")
@@ -199,12 +203,15 @@ class DistributionTests(unittest.TestCase):
 
         self.run.side_effect = None
         self.run.return_value = response(manifest(release()))
-        with patch.object(runtime, "sync_fonts"), patch.object(kernel, "_install") as install, \
-                patch.object(orbibrowser, "_start_cdp") as start:
+        with patch.object(orbibrowser._core, "call", side_effect=["verified-kernel", {}]) as rpc, \
+                patch.object(orbibrowser._core, "launch") as start:
             orbibrowser.launch()
             self.run.assert_called_once()
-            self.assertEqual(install.call_args.args[0]["version"], BUILD)
-            self.assertEqual(start.call_args.args[0], install.return_value)
+            kernel_call, fonts_call = rpc.call_args_list
+            self.assertEqual(kernel_call.args[0], "runtime.kernel")
+            self.assertEqual(kernel_call.args[1]["item"]["version"], BUILD)
+            self.assertEqual(fonts_call.args[0], "runtime.fonts")
+            self.assertEqual(start.call_args.args[0]["executable"], "verified-kernel")
 
     @unittest.skipUnless(sys.platform == "darwin", "Requires macOS ditto")
     def test_macos_ditto_extracts_the_application(self):

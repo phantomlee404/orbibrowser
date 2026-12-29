@@ -7,7 +7,8 @@ import os
 import re
 import subprocess
 
-from ._city import city_reader, CURL, FLAGS
+from . import _core
+from ._city import geo_root, CURL, FLAGS
 from ._options import normalize_options
 from ._license import license_options
 
@@ -181,16 +182,13 @@ def prepare_launch(**options):
     authorize = license_options(key, route, proxy)
     observation = request["observation"] = {}
     if proxy and (geoip or request["stableOptions"].get("webrtc", "custom") == "custom"):
-        db = city_reader() if geoip else None
-        try:
-            observation["exitIp"] = _probe(proxy)
-            if db:
-                try:
-                    observation.update(city_fields(db.get(observation["exitIp"])))
-                except Exception:
-                    raise RuntimeError("GEOIP_UNAVAILABLE") from None
-        finally:
-            if db:
-                db.close()
+        if geoip:
+            from ._progress import stage
+            stage("GeoIP: checking proxy exit")
+        observation["exitIp"] = _probe(proxy)
+        if geoip:
+            observation.update(_core.call("runtime.geoip", {
+                "root": str(geo_root()), "ip": observation["exitIp"],
+            }))
     return {"headless": headless, "request": request, "args": args,
             "startupUrls": urls, "kernel": prepared["sdk"], "authorize": authorize}

@@ -10,6 +10,9 @@ import time
 
 from ._progress import stage
 
+# Some filesystems do not expose intermediate sizes while curl writes.
+KERNEL_DOWNLOAD_SECONDS = 3600
+
 
 def _try_lock(fd, shared):
     if os.name == "nt":
@@ -65,7 +68,8 @@ def cache_guard(path, label, *, shared=False, background=False, kernel=False):
                 pass  # Reporting is optional and must not abort an install.
 
         last = 0
-        deadline = time.monotonic() + (930 if kernel else 630)
+        timeout = KERNEL_DOWNLOAD_SECONDS + 330 if kernel else 630
+        deadline = time.monotonic() + timeout
         while not _try_lock(fd, shared):
             if background:
                 yield None
@@ -76,7 +80,7 @@ def cache_guard(path, label, *, shared=False, background=False, kernel=False):
                 if not last or (value - 1) // 10 != (last - 1) // 10:
                     stage(f"Shared download: {label} {value - 1}%")
                 last = value
-                deadline = time.monotonic() + (930 if kernel else 630)
+                deadline = time.monotonic() + timeout
             if time.monotonic() >= deadline:
                 raise RuntimeError("KERNEL_INSTALL_TIMEOUT" if kernel else "FONT_SYNC_TIMEOUT")
             time.sleep(.1)

@@ -5,10 +5,14 @@ from pathlib import Path
 import re
 
 
-_schema = Path(__file__).resolve().with_name("options-v1.json")
+_schema = Path(__file__).resolve().with_name("options.json")
 if not _schema.is_file():
-    _schema = _schema.parents[2] / "contract/options-v1.json"
+    _schema = _schema.parents[2] / "contract/options.json"
 _CONTRACT = json.loads(_schema.read_text("utf-8"))
+
+
+if _CONTRACT.pop('version', None) != 1:
+    raise ValueError('INVALID_OPTIONS_SCHEMA')
 
 
 def _snake_case(key):

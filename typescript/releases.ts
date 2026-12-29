@@ -1,3 +1,4 @@
+import { stage } from './progress.js'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isKernelMajor, isKernelVersion, parseKernelVersion } from './environment.js'
@@ -17,7 +18,7 @@ export interface Release {
 }
 
 const base = 'https://download.orbibrowser.com/kernels'
-const embedded = new URL('../../contract/releases-v1.json', import.meta.url)
+const embedded = new URL('../../contract/releases.json', import.meta.url)
 const manifestLimit = 2 * 1024 * 1024
 const digest = /^[0-9a-f]{64}$/
 const invalid = () => Error('INVALID_RELEASE_MANIFEST')
@@ -44,12 +45,13 @@ function parse(bytes: Uint8Array): unknown[] {
   return data.releases
 }
 
-async function fetchManifest(): Promise<Buffer | null> {
-  const response = await fetch(base + '/releases-v1.json', {
+async function fetchManifest(file = "releases.json"): Promise<Buffer | null> {
+  const response = await fetch(base + '/' + file, {
     redirect: 'manual', signal: AbortSignal.timeout(10000)
   })
   if (response.status !== 200 || !response.body || Number(response.headers.get('content-length')) > manifestLimit) {
     await response.body?.cancel()
+    if (response.status === 404 && file === 'releases.json') return fetchManifest('releases-v1.json')
     if (response.status >= 400) return null
     throw invalid()
   }
@@ -74,6 +76,7 @@ async function manifest() {
     } catch { throw invalid() }
   }
 
+  stage('Checking kernel releases')
   const bytes = await fetchManifest().catch((error: unknown) => {
     if (error instanceof Error && error.message === 'INVALID_RELEASE_MANIFEST') throw error
     return null

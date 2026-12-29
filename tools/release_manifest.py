@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import zipfile
 
 
-MANIFEST = Path(__file__).resolve().parents[1] / "contract/releases-v1.json"
+MANIFEST = Path(__file__).resolve().parents[1] / "contract/releases.json"
 VERSION = r"[0-9]+(?:\.[0-9]+){4}"
 CHANNELS = ("preview", "stable")
 MAC_APP = "OrbiBrowser.app/Contents/MacOS/OrbiBrowser"
@@ -179,7 +179,7 @@ def prepare(args):
         kernels = Path(temp) / "kernels"
         kernels.mkdir()
         text = encode_manifest(candidate(args, kernels))
-        (kernels / "releases-v1.json").write_bytes(text.encode("utf-8"))
+        (kernels / "releases.json").write_bytes(text.encode("utf-8"))
         # Publish the complete subtree together, only after all archives pass.
         output.mkdir(exist_ok=True)
         if output.is_symlink() or any(output.iterdir()):
@@ -202,7 +202,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--manifest", type=Path, default=MANIFEST, help="read-only source manifest")
     parser.add_argument("--go-manifest", type=Path, help="also write a separate Go manifest copy")
-    parser.add_argument("--output-dir", type=Path, help="new or empty directory for kernels/releases-v1.json "
+    parser.add_argument("--output-dir", type=Path, help="new or empty directory for kernels/releases.json "
                         "and the supplied ZIPs only; upload the ZIPs before the manifest")
     parser.add_argument("--base-url", default="https://download.orbibrowser.com/kernels")
     parser.add_argument("--channel", required=True, choices=CHANNELS)
