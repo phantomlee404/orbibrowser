@@ -8,7 +8,7 @@ on:
       tag:
         description: 'Rehearsal only (vMAJOR.MINOR.PATCH); never publishes'
         required: true
-        default: v0.1.0
+        default: v0.2.0
         type: string
 
 permissions:
@@ -80,7 +80,7 @@ jobs:
           npm init -y >/dev/null
           npm install --prefer-offline --ignore-scripts --omit=optional --no-audit "$GITHUB_WORKSPACE"/packages/npm/*.tgz
           node --input-type=module -e "import { launch, connect, installKernel } from 'orbibrowser'"
-          ./node_modules/.bin/orbi --help
+          test ! -e ./node_modules/.bin/orbi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdk-packages

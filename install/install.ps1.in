@@ -1,0 +1,30 @@
+$ErrorActionPreference = 'Stop'
+if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Windows x64 required' }
+$root = Join-Path $env:LOCALAPPDATA 'OrbiBrowser'
+$dir = Join-Path $root 'bin'
+$exe = Join-Path $dir 'orbi.exe'
+foreach ($path in @($root, $dir, $exe)) {
+    if ((Test-Path -LiteralPath $path) -and ((Get-Item -Force -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected reparse point'
+    }
+}
+[IO.Directory]::CreateDirectory($dir) | Out-Null
+function Test-Core($file) {
+    if ((Get-Item -LiteralPath $file).Length -ne @SIZE@ -or
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '@SHA256@') {
+        throw 'Different installation or failed Core verification'
+    }
+}
+if (!(Test-Path -LiteralPath $exe)) {
+    $tmp = Join-Path $dir ([IO.Path]::GetRandomFileName())
+    try {
+        Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 900 -Uri 'https://download.orbibrowser.com/core/@VERSION@/@EXE@' -OutFile $tmp
+        Test-Core $tmp
+        [IO.File]::Move($tmp, $exe)
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp }
+    }
+}
+Test-Core $exe
+& $exe setup
+if ($LASTEXITCODE -ne 0) { throw 'Orbi setup failed' }

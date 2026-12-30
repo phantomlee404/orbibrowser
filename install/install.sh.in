@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+umask 077
+fail() { echo "Orbi: $*" >&2; exit 1; }
+case "$(uname -s)" in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+  *) fail "unsupported OS" ;;
+esac
+case "$(uname -m)" in
+  arm64|aarch64) arch=arm64 ;;
+  x86_64|amd64) arch=x64 ;;
+  *) fail "unsupported architecture" ;;
+esac
+host=$os-$arch
+case "$host" in
+@CASES@
+  *) fail "no release for $host" ;;
+esac
+case "$HOME" in /*) ;; *) fail "invalid HOME" ;; esac
+dir="$HOME/.orbibrowser/bin"
+exe="$dir/orbi"
+[ ! -L "$HOME/.orbibrowser" ] && [ ! -L "$dir" ] && [ ! -L "$exe" ] || fail "unexpected symbolic link"
+mkdir -p "$dir"
+chmod 700 "$dir"
+verify() {
+  [ -f "$1" ] && [ "$(wc -c < "$1")" -eq "$bytes" ] || return 1
+  if command -v sha256sum >/dev/null; then sum=$(sha256sum < "$1")
+  else sum=$(shasum -a 256 < "$1"); fi
+  [ "${sum%% *}" = "$digest" ]
+}
+if [ ! -e "$exe" ]; then
+  tmp=$(mktemp "$dir/.install.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  curl -q -fsS --proto '=https' --connect-timeout 15 --max-time 900 --max-filesize "$bytes" \
+    -o "$tmp" "https://download.orbibrowser.com/core/@VERSION@/orbi-core-$host"
+  verify "$tmp" || fail "Core verification failed"
+  chmod 700 "$tmp"
+  ln "$tmp" "$exe"
+  rm "$tmp"
+  trap - EXIT
+fi
+verify "$exe" || fail "different installation found; review it before running $exe setup"
+"$exe" setup

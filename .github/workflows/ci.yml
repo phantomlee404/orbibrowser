@@ -50,7 +50,7 @@ jobs:
       - name: Test Python and release tooling
         run: python -B -m unittest discover -s tests -p 'test_*.py'
 
-      - name: Build TypeScript and test declarations, JavaScript and CLI
+      - name: Build TypeScript and test declarations, JavaScript
         run: |
           npm ci --ignore-scripts --no-audit
           npm test
@@ -62,8 +62,7 @@ jobs:
           npm init -y >/dev/null
           npm install --prefer-offline --ignore-scripts --omit=optional --no-audit ./orbibrowser-*.tgz
           node --input-type=module -e "import { launch, connect, installKernel } from 'orbibrowser'"
-          ./node_modules/.bin/orbi --help
-          ./node_modules/.bin/orbi list
+          test ! -e ./node_modules/.bin/orbi
 
       - name: Test and vet Go
         working-directory: go
@@ -75,14 +74,18 @@ jobs:
 
       - name: Test local Core and cross-language lifecycle
         run: |
+          export ORBI_TEST_RANDOM_PORT=1
           cargo fmt --manifest-path core/Cargo.toml --check
           cargo test --manifest-path core/Cargo.toml --locked
           cargo build --manifest-path core/Cargo.toml --locked --bins --examples
-          export ORBI_CORE_PATH="$PWD/core/target/debug/orbi-core"
+          export ORBI_CORE_PATH="$PWD/core/target/debug/orbi"
           export ORBI_CORE_HOME="$(mktemp -d)"
           node --test tests/core.test.mjs
           (cd go && go test -mod=readonly -race -count=1 -run TestCoreLifecycle ./...)
           python -B tests/core_lifecycle.py --count 1000
+          python -B tests/core_gateway.py
+          python -B tests/core_mixed.py --fixture
+          python -B tests/core_forwarding.py --fixture
           python -B tests/core_bootstrap.py
           python -B tests/core_updates.py
           python -B tests/core_resources.py

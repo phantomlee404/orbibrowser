@@ -67,10 +67,10 @@ def verify(root, pypi, npm):
     wheel[info + "licenses/LICENSE"] = root / "LICENSE"
     compare(whl, wheel, [info + n for n in ("METADATA", "RECORD", "WHEEL")])
     js = {**docs, **contracts, "package.json": root / "package.json"}
-    for pattern in ("dist/typescript/*.js", "dist/typescript/*.d.ts", "dist/cli/*.js", "docs/*.md"):
+    for pattern in ("dist/typescript/*.js", "dist/typescript/*.d.ts", "docs/*.md"):
         js.update({p.relative_to(root).as_posix(): p for p in root.glob(pattern)})
     compare(node, js)
-    for entry in (pkg["exports"]["."]["default"], pkg["types"], pkg["bin"]["orbi"]):
+    for entry in (pkg["exports"]["."]["default"], pkg["types"]):
         if entry.removeprefix("./") not in node:
             raise ValueError(f"missing Node entry point: {entry}")
     print(f"SDK {version}: wheel, sdist and npm package match staged files")

@@ -31,7 +31,7 @@ def check(host, data):
             errors.append(encoding + ':drive')
     if host.startswith('win'):
         pdb = re.findall(rb'RSDS.{20}([^\0]{1,512})\0', data, re.S)
-        if any(name not in (b'orbi_core.pdb', b'orbi-core.pdb') for name in pdb) or raw.count(b'.pdb') != len(pdb):
+        if any(name not in (b'orbi_core.pdb', b'orbi-core.pdb', b'orbi.pdb') for name in pdb) or raw.count(b'.pdb') != len(pdb):
             errors.append('PDB path')
     if host.startswith('linux'):
         versions = {tuple(map(int, s.split(b'.'))) for s in TAG.findall(data)}

@@ -38,7 +38,7 @@ def check_pins(root):
     version = data.get("version")
     if (type(data["protocol"]) is not int or data["protocol"] != 1 or not isinstance(version, str)
             or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
-            or tuple(map(int, version.split("."))) < (0, 2, 0)):
+            or tuple(map(int, version.split("."))) < (0, 3, 0)):
         raise ValueError("Core version mismatch")
     if set(data["targets"]) != set(HOSTS):
         raise ValueError("all five Core pins are required before publishing")

@@ -16,7 +16,7 @@ class SDKReleaseTest(unittest.TestCase):
             root = Path(temp)
             pin = {"bytes": 128, "sha256": "a" * 64}
             hosts = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64")
-            core = dict(protocol=1, version="0.2.0", targets=dict.fromkeys(hosts, pin))
+            core = dict(protocol=1, version="0.3.0", targets=dict.fromkeys(hosts, pin))
             for name in ("contract", "go"):
                 (root / name).mkdir()
                 (root / name / "core.json").write_text(json.dumps(core))
