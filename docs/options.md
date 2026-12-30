@@ -18,6 +18,7 @@ Type checks complement runtime validation of ranges, paths and settings read fro
 
 | Python | TS / JS | Go `Options` | Type and behavior |
 | --- | --- | --- | --- |
+| `core_url` | `coreUrl` | `CoreURL` | Omit for Managed. Use an explicit [Server address](core.md#server-mode) otherwise. |
 | `profile` | `profile` | `Profile` | Name, not a path. Omit for a temporary profile. |
 | `detached` | `detached` | `Detached` | Boolean, default false. Requires a name; the browser can outlive the caller. |
 | `headless` | `headless` | `Headed` | Headless by default. Set Python/JS to false or Go to true to show a window. |
@@ -27,7 +28,7 @@ Type checks complement runtime validation of ranges, paths and settings read fro
 | `license_key` | `licenseKey` | Environment only | API key. Prefer `ORBI_LICENSE_KEY`. An explicit option takes precedence. |
 | `license_route` | `licenseRoute` | — | `auto` (use the configured proxy when present), `direct` or `proxy` (requires a proxy). |
 
-Go accepts these six exported fields in `Options`. Call `Launch()` or `Launch(Options{...})`. `LaunchContext(ctx, options)` bounds startup only. The remaining tables apply to Python and Node.js.
+Go accepts these seven exported fields in `Options`. Call `Launch()` or `Launch(Options{...})`. `LaunchContext(ctx, options)` bounds startup only. The remaining tables apply to Python and Node.js.
 
 ## Profile settings
 

@@ -17,13 +17,13 @@ Names are case-sensitive, normalized to NFC and limited to 128 UTF-8 bytes. They
 
 Keep `.orbi-keys` with the profile root. A seed cannot recover encrypted data. Keys rely on user file permissions on macOS and additionally use DPAPI on Windows. This does not encrypt every file in the profile.
 
-Each persistent user-data directory also contains `.orbi-environment.json`, managed by the SDK and `orbi` CLI:
+Each persistent user-data directory also contains `.orbi-environment.json`, managed by the local SDK:
 
 ```json
 {"version":1,"targetPlatform":"windows","kernelVersion":"159.0.8154.112.1"}
 ```
 
-It records the target platform used to choose fonts and the environment's major kernel line. New environments use the latest published kernel line by default, or a major line passed as `browser_version` / `browserVersion` (for example `"159"`). Existing environments follow the newest patch on their recorded major line unless you pin an exact compatible build. Passing a different major at launch fails with `ENV_KERNEL_MISMATCH` before any browser starts; upgrade explicitly with the `orbi` CLI. Persistent profiles cannot be downgraded.
+It records the target platform used to choose fonts and the environment's major kernel line. New environments use the latest published kernel line by default, or a major line passed as `browser_version` / `browserVersion` (for example `"159"`). Existing environments follow the newest patch on their recorded major line unless you pin an exact compatible build. Passing a different major at launch fails with `ENV_KERNEL_MISMATCH` before any browser starts. Use a new profile for a different major. Persistent profiles cannot be downgraded.
 
 ## Independent CDP clients
 
@@ -59,7 +59,7 @@ try {
 
 Instances expose `pid`, `port`, `cdp_url` / `cdpUrl` and `ws_endpoint` / `wsEndpoint`. Playwright accepts `connect_over_cdp(instance.cdp_url)` or `connectOverCDP(instance.cdpUrl)`. Disconnecting the client leaves the browser running. `instance.close()` closes the whole browser.
 
-The browser asks the OS for a random loopback port. The SDK checks the endpoint against `DevToolsActivePort` and `/json/version` before returning. Other local processes may be able to reach this port; only share it with trusted local clients. By default the host's exit closes the browser.
+The browser asks the OS for a random loopback port. Core checks the endpoint against `DevToolsActivePort` and `/json/version` before returning. The returned URLs point to the [Core gateway](core.md#managed-mode); `port` is the internal port, not a connection URL. Keep all endpoints private. By default the host's exit closes the browser.
 
 ### Detached sessions
 

@@ -2,7 +2,7 @@
 
 Launch a local Chromium browser from **Python, TypeScript / JavaScript or Go**. Start with a clean profile, keep one by name, or reconnect from a different language using the same Chrome DevTools Protocol (CDP) endpoint.
 
-Python, Node.js and Go share [Orbi Core](docs/core.md), a local process manager. This checkout pins Core 0.2.1 for five platforms. If no local Core is selected, the SDK downloads and verifies it on first use. To preinstall it, run `orbi core install`.
+SDKs 0.2.0 share [Orbi Core 0.3.0](docs/core.md). The Rust executable is both the runtime and the CLI. Use the default local service or connect to a trusted server. **Source candidate:** [build Core locally](docs/core.md#development-and-verification) before following the examples. Automatic downloads require the final release pins.
 
 ## Install a release
 
@@ -18,17 +18,9 @@ If the release you need is not published yet, use the source instructions below.
 
 **Ubuntu 24.04:** If the browser exits before it opens, check [Linux sandbox requirements](docs/distribution.md#linux-sandbox-requirements). A successful download does not prove the host permits startup.
 
-## Test results
+## Verification
 
-The three examples below opened `https://example.com` on **OrbiBrowser 159 · macOS arm64 · development build**.
-
-| SDK | Client | Page title |
-| --- | --- | --- |
-| Python | Playwright | ✓ `Example Domain` |
-| TypeScript / JavaScript | Playwright | ✓ `Example Domain` |
-| Go | Rod | ✓ `Example Domain` |
-
-[See what was tested on each platform](docs/verification.md). These are browser integration checks, not production service benchmarks.
+See [test scope and previous release results](docs/verification.md). Earlier tests are not certification of this candidate.
 
 > [!TIP]
 > **[Get a free API key →](https://orbibrowser.com/)** · Set `ORBI_LICENSE_KEY` in the environment that runs your app. Keep the key out of source control.
@@ -111,23 +103,19 @@ func main() {
 }
 ```
 
-## CLI
+## Native CLI
 
-Use Node.js 22+. If you skipped the Node.js example, run `npm ci --prefix ./orbibrowser` first. The CLI and SDKs share one cache. You don't need the CLI to launch a browser.
+A released SDK installs the executable on first use without changing PATH. To enable the global command on macOS or Linux, run `~/.orbibrowser/bin/orbi setup`. The CLI does not require Node.js.
 
 ```sh
-npm install -g ./orbibrowser
-orbi install                          # Latest stable for this OS and CPU
-orbi install 159                      # Latest patch on major 159
-orbi install 159.0.8154.112.1         # Exactly this build
-orbi list                             # Local cache, no network
-orbi upgrade                          # Latest stable, no profile migration
-orbi info work                        # Inspect a named profile
-orbi upgrade work --kernel 160        # Move a closed profile to a newer major
-orbi fonts sync --platform windows    # Or macos / android
+orbi --help
+orbi status
+orbi list
+orbi update --check
+orbi update
 ```
 
-The resolver compares version numbers, not strings. Existing profiles stay on their major line unless explicitly upgraded. Use `--channel preview` to opt into preview builds. [Download and cache details](docs/distribution.md)
+[Windows setup, manual updates and Server mode](docs/core.md) · [Kernel selection and caches](docs/distribution.md)
 
 ## SDK parameters
 
@@ -135,6 +123,7 @@ Pass keyword arguments to `launch()` in Python, a `LaunchOptions` object to `lau
 
 | Python | TypeScript / JavaScript | Go | Purpose |
 | --- | --- | --- | --- |
+| `core_url` | `coreUrl` | `CoreURL` | Omit for Managed. Use an explicit [Server address](docs/core.md#server-mode) otherwise. |
 | `profile` | `profile` | `Profile` | Save local data under a name |
 | `detached` | `detached` | `Detached` | Keep a named browser running after the caller exits |
 | `headless` | `headless` | `Headed` | Show a window with `False` / `false` / `true` respectively |

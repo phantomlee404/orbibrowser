@@ -4,11 +4,15 @@
 
 Temporary profiles are intended for one run. Named [profiles](profiles.md) retain cookies and other browser data. Keep their directories and keys private. The kernel and font caches are separate from profile storage. Local CLI output can include profile names, absolute paths and OS details. Redact these, API keys, proxy credentials, signed URLs and CDP endpoints before sharing diagnostics.
 
+## Remote control
+
+Treat the service token and complete CDP routes as secrets. Use a trusted server: it hosts browser data and receives the launch configuration and scoped grant. Keep license keys on the client. See [Server mode](core.md#server-mode).
+
 ## Licensing
 
 The API key is supplied through `ORBI_LICENSE_KEY` by default. The SDK uses https://api.orbibrowser.com by default. Only set `ORBI_LICENSE_ORIGIN` for a trusted alternative licensing service (HTTPS origin without a path or trailing slash). The SDK sends your key to that service. The service must match the browser's built-in public key. Only specially configured development builds support unlicensed local tests.
 
-For kernel 159 the SDKs report one of five native license hosts: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, or `win32-x64`. Use a kernel that matches the SDK process architecture. Mixed-architecture launches are not supported. The service decides which exact five-part builds and hosts it accepts. This is independent of the profile's target platform and managed downloads.
+For kernel 159 the SDKs report one of five native license hosts: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, or `win32-x64`. For Managed, use a kernel matching the SDK process architecture. For Server, match the kernel to the remote Core host instead. The service decides which exact five-part builds and hosts it accepts. This is independent of the profile's target platform and managed downloads.
 
 The Python and Node.js launch methods accept `license_key` in Python or `licenseKey` in Node.js. An explicit value takes precedence over `ORBI_LICENSE_KEY`. The SDK removes that variable from the browser environment. Do not log the key or put it in source control.
 

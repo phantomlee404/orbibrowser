@@ -2,7 +2,7 @@
 
 The SDK checkout does not contain Chromium, font packs or a license. If you have an unpacked build, set `ORBI_EXECUTABLE_PATH` to the **executable**, not a ZIP or app directory. On macOS the executable is inside `OrbiBrowser.app/Contents/MacOS/OrbiBrowser`. Set the API key as described in [the quickstart](../README.md). The default service origin and optional override are explained in [Licensing](privacy.md#licensing). An explicit executable skips kernel selection but not license or font checks.
 
-The CLI and all three SDKs match the operating system and CPU architecture **of the running SDK process**. A profile's target platform only affects the browsing environment, not the download. For example, an arm64 runtime on macOS downloads `mac-arm64` even for a Windows profile. A translated x64 runtime on the same machine downloads `mac-x64`.
+For local launches, all three SDKs match the operating system and CPU architecture **of the running SDK process**. A profile's target platform only affects the browsing environment, not the download. For example, an arm64 runtime on macOS downloads `mac-arm64` even for a Windows profile. A translated x64 runtime on the same machine downloads `mac-x64`.
 
 | Native host | ZIP under `kernels/<five-part-version>/` |
 | --- | --- |
@@ -82,35 +82,9 @@ On local filesystems the OS releases the lock when the owning process exits. The
 
 Upgrade all SDKs sharing a cache together. Older SDKs use a different locking scheme. A legacy kernel `.install-lock` directory can still require a wait of up to 15 minutes before reclamation; new installs do not create it.
 
-## `orbi` CLI and upgrades
+## Runtime maintenance
 
-From the checkout root, run `npm ci` to build the package, then `npm install -g .` to install the `orbi` command. The CLI and Node.js SDK share a TypeScript implementation, but the CLI has a separate executable entry point and does not initialize Playwright.
-
-```sh
-orbi install                   # Latest native stable release
-orbi doctor                   # Offline setup check (not a live license or browser test)
-orbi core status              # Connects to or starts Core; JSON output
-orbi cache list               # Local Core versions, kernels, font catalogs and City cache
-orbi cache clean              # Preview prune candidates
-orbi prefetch 159 --platform windows  # Prepare kernel and target fonts, without launching
-orbi install 159               # Latest native stable patch on 159
-orbi install 159.0.8154.112.1  # Exact build
-orbi list                      # Local native cache, newest first; works offline
-orbi upgrade                   # Ensure latest native stable; do not migrate profiles
-orbi doctor                   # Offline setup check (not a live license or browser test)
-orbi core status              # Connects to or starts Core; JSON output
-orbi cache list               # Local Core versions, kernels, font catalogs and City cache
-orbi cache clean              # Preview prune candidates
-orbi prefetch 159 --platform windows  # Prepare kernel and target fonts, without launching
-orbi install 159 --channel preview
-orbi info work
-orbi upgrade work --kernel 160
-orbi fonts sync --platform windows
-```
-
-Before pruning, close all browsers (including detached sessions) and wait for Core to exit. Review `orbi cache clean` before using `orbi cache clean apply`. The explicit maintenance command keeps the two latest Core versions and the SDK pin, plus two kernel versions per major. Candidates must be at least 30 days old. Core binaries must match their digest; kernel bundles must carry the Core installation marker. Busy cache locks are skipped. Profiles, font packs and GeoIP data are outside its scope. A directory timestamp is not a record of last use. Older standalone installers may also enforce their existing retention rules at install time.
-
-Only `orbi upgrade <profile> --kernel <major|version>` migrates a profile across major lines. Close the profile first. The command checks for a live session, installs and verifies the requested higher major, and updates `.orbi-environment.json` atomically without changing profile data or target platform. An incompatible launch or patch downgrade returns `ENV_KERNEL_MISMATCH`.
+See [the native CLI](core.md) for installation and manual Core updates. Use the SDK functions above for standalone kernel installation. Updating Core does not migrate profiles.
 
 ## Preparing a release manifest
 

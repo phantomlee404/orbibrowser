@@ -1,6 +1,6 @@
 # Releasing the SDKs
 
-A stable Git tag versions the Python package, Node.js package (including the CLI)
+A stable Git tag versions the Python package, Node.js package
 and Go module together. Kernel versions are independent. This workflow does not
 build browsers, upload fonts, change the CDN or use production licenses.
 
@@ -53,10 +53,12 @@ There is no scheduled re-signing. Protocol 1 requires a signed expiry timestamp.
 
 ## Native Core release order
 
-1. Use an independent Core version. Test each final binary under its native OS and CPU, including both cross-built architectures. Check executable format, signing where applicable, and the output of `orbi-core --version`.
+1. Use an independent Core version. Test each final binary under its native OS and CPU, including both cross-built architectures. Check executable format, signing where applicable, and the output of `orbi --version`.
 2. After release approval, stage immutable binaries at `core/<version>/orbi-core-<host>` (add `.exe` on Windows). Never overwrite a published version. Download each object back into an independent directory.
 3. Run `python tools/core_manifest.py ARTIFACTS CANDIDATE.json --readback FETCHED` with Python 3.11+. This checks file headers, sizes, and SHA-256 against the supplied readback. It does not perform networking, validate signatures or establish the source of those files.
 4. Only when changing the SDK bootstrap, review the candidate, copy it to both `contract/core.json` and `go/core.json`, then test installed SDK packages with empty and warm caches. Release the SDKs only after these checks. Keep older binary URLs available for rollback.
+
+5. Run `python tools/installers.py NEW_OUTPUT_DIR` after pin review. Check the standalone Unix and PowerShell scripts against real clean accounts before approving their publication. The generator does not upload anything.
 
 ## One-time configuration
 
@@ -78,7 +80,7 @@ There is no scheduled re-signing. Protocol 1 requires a signed expiry timestamp.
 ## Rehearse without publishing
 
 Run **Actions → SDK release → Run workflow** on the intended branch with a
-stable tag name such as `v0.1.0`. Manual runs only build and check packages.
+stable tag name such as `v0.2.0`. Manual runs only build and check packages.
 Inspect the `sdk-packages` artifact (retained for 14 days), run
 `sha256sum -c SHA256SUMS` from the extracted directory, and test the archives
 in fresh projects. The Python wheel and sdist are in `pypi/`; the Node.js
@@ -90,7 +92,7 @@ the version in that copy and removes the npm private flag there only. To inspect
 the staged files locally with Python 3.12:
 
 ```sh
-python3 tools/stage_sdk_release.py v0.1.0 "$(mktemp -d)/sdk"
+python3 tools/stage_sdk_release.py v0.2.0 "$(mktemp -d)/sdk"
 ```
 
 ## Publish
@@ -102,21 +104,21 @@ credentials. Merge tested changes to `main` before issuing a new, unused tag:
 ```sh
 git switch main
 git pull --ff-only origin main
-git tag -a v0.1.0 -m "Release OrbiBrowser SDKs 0.1.0"
-git push origin refs/tags/v0.1.0
+git tag -a v0.2.0 -m "Release OrbiBrowser SDKs 0.2.0"
+git push origin refs/tags/v0.2.0
 ```
 
 Only a pushed stable `vMAJOR.MINOR.PATCH` tag on a commit reachable from
 `main` can publish. CI must pass first. The workflow builds and checks the
 archives in an unprivileged job, then sends the exact artifacts to npm and
-PyPI via separate OIDC jobs. Finally, it creates `go/v0.1.0` at the same
+PyPI via separate OIDC jobs. Finally, it creates `go/v0.2.0` at the same
 commit and uploads the release archives and checksums to GitHub. The Go
 subdirectory prefix is required. Do not use a branch name as a stable version.
 
 **First npm publication:** If npm requires an initial interactive publish,
 use the exact tarball from the **tag run**, not the rehearsal. After checking
 the artifact and registry ownership, sign in locally with 2FA and run
-`npm publish ./npm/orbibrowser-0.1.0.tgz --access public --ignore-scripts`.
+`npm publish ./npm/orbibrowser-0.2.0.tgz --access public --ignore-scripts`.
 Configure the trusted publisher, then re-run the failed jobs. An existing npm
 version is accepted only if its registry integrity matches the checked tarball.
 
@@ -126,8 +128,8 @@ the source and issue a new patch release. Check all three installs from clean
 consumer projects after the release:
 
 ```sh
-python -m pip install orbibrowser==0.1.0
-npm install orbibrowser@0.1.0
-npx --no-install orbi --help
-go get github.com/phantomlee404/orbibrowser/go@v0.1.0
+python -m pip install orbibrowser==0.2.0
+npm install orbibrowser@0.2.0
+orbi --help
+go get github.com/phantomlee404/orbibrowser/go@v0.2.0
 ```
