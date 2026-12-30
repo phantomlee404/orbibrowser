@@ -152,7 +152,7 @@ func TestFontSyncAndEnvironment(t *testing.T) {
 	}
 	_, err = prepareRuntime(Options{Profile: "work", BrowserVersion: "160"}, environmentDir, false)
 	if err == nil || !strings.Contains(err.Error(), "ENV_KERNEL_MISMATCH: environment kernel 159.0.8154.112.1") ||
-		!strings.Contains(err.Error(), "requested kernel") {
+		!strings.Contains(err.Error(), "requested kernel") || !strings.Contains(err.Error(), "Use a new profile") {
 		t.Fatal("expected version mismatch", err)
 	}
 }

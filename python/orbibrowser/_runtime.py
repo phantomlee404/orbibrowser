@@ -92,7 +92,6 @@ def prepare_runtime(prepared, *, shared=False):
     selection = prepared["kernel"]
     requested = selection.get("browserVersion")
     channel = selection.get("releaseChannel", "stable")
-    profile = prepared.get("profile")
 
     local = "ORBI_EXECUTABLE_PATH" in os.environ
     if requested is not None:
@@ -101,7 +100,7 @@ def prepare_runtime(prepared, *, shared=False):
         requested_major = requested if is_kernel_major(requested) else kernel_major(requested)
         if environment_present and requested_major != environment_major:
             display = requested if local else _requested_version(requested, channel)
-            raise kernel_mismatch(environment_display, display, profile)
+            raise kernel_mismatch(environment_display, display)
     if local:
         prepared["executable"] = executable(selection)
         _sync(target_platform, shared)
@@ -111,7 +110,7 @@ def prepare_runtime(prepared, *, shared=False):
         requested = environment_major
     item = select_release(browser_version=requested, release_channel=channel)
     if metadata and parse_kernel_version(item["version"])[2] < parse_kernel_version(environment_display)[2]:
-        raise kernel_mismatch(environment_display, item["version"], profile)
+        raise kernel_mismatch(environment_display, item["version"])
     # The installer must use the exact entry resolved during this launch.
     prepared["executable"] = (
         _core.call("runtime.kernel", {"root": str(_cache_root()), "item": item})

@@ -56,7 +56,7 @@ class Server(BaseHTTPRequestHandler):
 def check(root, base):
     home = root/"ipc"
     home.mkdir(mode=0o700)
-    os.environ.update(ORBI_CORE_HOME=str(home), ORBI_CORE_PATH=str(BIN/"orbi-core"))
+    os.environ.update(ORBI_CORE_HOME=str(home), ORBI_CORE_PATH=str(BIN/"orbi"))
     params = dict(root=str(root/"fonts"), base=base, platform="android", prefetch=False)
     folder = root/"fonts/android"
     part = folder/("."+digest+".part")
@@ -68,7 +68,7 @@ def check(root, base):
     code = '''import os, resource, signal
 resource.setrlimit(resource.RLIMIT_FSIZE, (65536,65536))
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-os.execl(os.environ["ORBI_CORE_PATH"], "orbi-core", "serve")
+os.execl(os.environ["ORBI_CORE_PATH"], "orbi", "serve")
 '''
     child = subprocess.Popen([sys.executable, "-c", code], env={
         k:v for k,v in os.environ.items() if k in {"PATH","HOME","ORBI_CORE_PATH","ORBI_CORE_HOME"}})

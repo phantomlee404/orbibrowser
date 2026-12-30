@@ -93,13 +93,21 @@ func launchHost(platform, arch string) string {
 	}[platform+"/"+arch]
 }
 
-func (a *authorization) grant(ctx context.Context, challenge, build, profile string, detached bool) (object, error) {
+func (a *authorization) grant(ctx context.Context, challenge, build, profile string, detached bool, target ...string) (object, error) {
 	if !validChallenge.MatchString(challenge) || !validBuild.MatchString(build) {
 		return nil, invalidGrant
 	}
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	host := launchHost(runtime.GOOS, runtime.GOARCH)
+	if len(target) > 0 && target[0] != "" {
+		switch target[0] {
+		case "linux-arm64", "linux-x64", "darwin-arm64", "darwin-x64", "win32-x64":
+			host = target[0]
+		default:
+			return nil, errors.New("UNSUPPORTED_HOST")
+		}
+	}
 	if host == "" {
 		return nil, errors.New("UNSUPPORTED_HOST")
 	}

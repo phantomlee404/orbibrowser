@@ -97,8 +97,7 @@ func prepareWith(ctx context.Context, o Options, directory string, temporary boo
 				requestedMajor, _ = kernelMajor(requested)
 			}
 			if requestedMajor != environmentMajor {
-				return runtimeSelection{}, kernelMismatch(environmentDisplay,
-					requested, o.Profile)
+				return runtimeSelection{}, kernelMismatch(environmentDisplay, requested)
 			}
 		}
 		if requested != "" || o.ReleaseChannel != "" {
@@ -121,7 +120,7 @@ func prepareWith(ctx context.Context, o Options, directory string, temporary boo
 			}
 			if requestedMajor != environmentMajor {
 				return runtimeSelection{}, kernelMismatch(environmentDisplay,
-					requestedKernelVersion(requested, channel), o.Profile)
+					requestedKernelVersion(requested, channel))
 			}
 		}
 		if requested == "" {

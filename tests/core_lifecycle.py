@@ -15,7 +15,10 @@ from orbibrowser import _core
 
 WIN = os.name == "nt"
 SUFFIX = ".exe" if WIN else ""
+IPC_FILE = "pipe" if WIN else "core.sock"
+TEMP_ROOT = None if WIN else "/tmp"
 BIN = ROOT / "core/target/debug"
+EXE = BIN / ("orbi" + SUFFIX)
 CHILD = BIN / "examples" / ("lifecycle_fixture" + SUFFIX)
 
 
@@ -49,6 +52,27 @@ def gone(pid):
     except ProcessLookupError:
         return True
     return False
+
+
+def resource_count(pid):
+    if WIN:
+        import _winapi
+        import ctypes
+        from ctypes import wintypes
+
+        count = wintypes.DWORD()
+        query = ctypes.WinDLL("kernel32", use_last_error=True).GetProcessHandleCount
+        query.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        query.restype = wintypes.BOOL
+        handle = _winapi.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        try:
+            if not query(handle, ctypes.byref(count)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return count.value
+        finally:
+            _winapi.CloseHandle(handle)
+    descriptors = Path(f"/proc/{pid}/fd")
+    return len(list(descriptors.iterdir())) if descriptors.is_dir() else None
 
 
 def status():
@@ -136,13 +160,24 @@ def scenario(home, count, real, parallel):
         wait_for(lambda: gone(b.pid) and clean())
         b.close()
         print("startup cancellation, failure, owner death and child death passed", flush=True)
-        descriptors = Path(f"/proc/{daemon}/fd")
-        baseline = len(list(descriptors.iterdir())) if descriptors.is_dir() else None
+        if WIN:
+            # Compare the same workload: first concurrent use initializes
+            # worker pools that a single serial launch does not exercise.
+            cold = resource_count(daemon)
+            list(pool.map(owned, range(100)))
+            wait_for(clean)
+            time.sleep(.3)
+        baseline = resource_count(daemon)
+        if WIN:
+            print(f"Core handles cold/after 100 warm-ups: {cold}/{baseline}", flush=True)
         started = time.monotonic()
         list(pool.map(owned, range(count)))
         if baseline is not None:
-            wait_for(lambda: len(list(descriptors.iterdir())) <= baseline + 2)
-            print(f"Core FDs before/after: {baseline}/{len(list(descriptors.iterdir()))}", flush=True)
+            label = "handles" if WIN else "FDs"
+            try:
+                wait_for(lambda: resource_count(daemon) <= baseline + 2)
+            finally:
+                print(f"Core {label} before/after: {baseline}/{resource_count(daemon)}", flush=True)
         wait_for(clean)
         assert status() == daemon
         print(f"{count} fixture launches, 20 workers: {time.monotonic()-started:.2f}s", flush=True)
@@ -179,6 +214,7 @@ def scenario(home, count, real, parallel):
         time.sleep(1)
         assert clean(), "profile recreated after external exit"
         detached = public_launch(profile="long-lived", detached=True)
+        recovered = None
         try:
             attached = public_launch()
             assert attached._link.hello["pid"] == daemon
@@ -197,14 +233,16 @@ def scenario(home, count, real, parallel):
                                       for d in home.glob("tmp-*")], flush=True)
                 raise
             recovered = connect("long-lived")
-            assert (recovered.pid, recovered.ws_endpoint) == (detached.pid, detached.ws_endpoint)
+            assert recovered.pid == detached.pid
+            # A restarted service grants a new route; do not reuse a stale URL.
+            assert recovered.ws_endpoint != detached.ws_endpoint
         finally:
-            detached.close()
+            (recovered or detached).close()
             wait_for(lambda: gone(detached.pid))
         print("real kernel: external exit, Core death, recovery and detached reconnect passed", flush=True)
     pid = status()
     wait_for(lambda: gone(pid), 40)
-    assert clean() and not (home / ("pipe" if WIN else "core.sock")).exists()
+    assert clean() and not (home / IPC_FILE).exists()
     print("idle exit passed", flush=True)
 
 
@@ -221,7 +259,7 @@ if __name__ == "__main__":
         for key in ("ORBI_LICENSE_KEY", "ORBI_LICENSE_ORIGIN"):
             os.environ.pop(key, None)
         assert CHILD.is_file()
-        os.environ["ORBI_CORE_PATH"] = str(BIN / ("orbi-core" + SUFFIX))
+        os.environ["ORBI_CORE_PATH"] = str(EXE)
         with tempfile.TemporaryDirectory(prefix="orbi-", ignore_cleanup_errors=True) as folder:
             home = Path(folder).resolve() / "ipc"
             os.environ.update(ORBI_CORE_HOME=str(home), ORBI_PROFILE_ROOT=str(home.parent / "profiles"))

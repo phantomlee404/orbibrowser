@@ -16,5 +16,5 @@
     "noEmitOnError": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["typescript/**/*.ts", "cli/**/*.ts"]
+  "include": ["typescript/**/*.ts"]
 }

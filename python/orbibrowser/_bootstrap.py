@@ -11,6 +11,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 from ._guard import cache_guard
 from ._progress import Progress
 from ._host import HOST
+from ._notice import binary, notice
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -40,13 +41,13 @@ def install(data=None):
     if base != "https://download.orbibrowser.com" and not re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}", base):
         raise RuntimeError("INVALID_CORE_ORIGIN")
     name = "orbi-core-" + HOST + (".exe" if os.name == "nt" else "")
-    folder = Path.home() / ".orbibrowser/core/v1" / version / digest
+    folder = binary().parent
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     st = folder.lstat()
     if (not stat.S_ISDIR(st.st_mode) or getattr(st, "st_reparse_tag", 0) or
             os.name != "nt" and (st.st_uid != os.geteuid() or st.st_mode & 0o077)):
         raise RuntimeError("INVALID_CORE_CACHE")
-    target = folder / name
+    target = binary()
     with cache_guard(folder / ".guard", "Core", kernel=True) as publish:
         try:
             info = target.lstat()
@@ -55,10 +56,17 @@ def install(data=None):
         else:
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise RuntimeError("INVALID_CORE_CACHE")
-            if info.st_size == size and sha256(target.read_bytes()).hexdigest() == digest:
+            if info.st_size > 128 << 20:
+                raise RuntimeError("INVALID_CORE_CACHE")
+            actual = sha256(target.read_bytes()).hexdigest()
+            receipt = folder / "orbi.sha256"
+            if (info.st_size == size and actual == digest or
+                    receipt.is_file() and receipt.read_text("ascii").strip() == actual):
                 if os.name != "nt":
                     target.chmod(0o700)
                 return target
+            if receipt.exists():
+                raise RuntimeError("CORE_INTEGRITY_FAILED")
         try:
             progress = Progress("Core", size, publish)
             opener = build_opener(_NoRedirect, ProxyHandler({}))
@@ -84,6 +92,7 @@ def install(data=None):
                 f.close()
                 temp.chmod(0o700)
                 temp.replace(target)
+                notice(version)
             finally:
                 f.close()
                 temp.unlink(missing_ok=True)

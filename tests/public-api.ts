@@ -8,7 +8,7 @@ type Keys = keyof Contract['stableOptions'] | keyof Contract['runtime'] | keyof 
 // These contract fields are rejected by prepareLaunch; don't advertise them to consumers.
 type Reserved = 'transparentProxy' | 'transparentProxyDns' | 'fakeShadowRoot'
   | 'humanize' | 'humanPreset' | 'humanConfig' | 'stealthArgs'
-type Supported = Exclude<Keys, Reserved> | 'profile' | 'detached' | 'seed'
+type Supported = Exclude<Keys, Reserved> | 'coreUrl' | 'profile' | 'detached' | 'seed'
 type AssertNever<T extends never> = T
 type Missing = AssertNever<Exclude<Supported, keyof LaunchOptions>>
 type Extra = AssertNever<Exclude<keyof LaunchOptions, Supported>>

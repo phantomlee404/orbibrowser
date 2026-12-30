@@ -1,3 +1,5 @@
+import { binary, notice } from './notice.js'
+import { endpoint as routed, serverSocket } from './server.js'
 import { stage } from './progress.js'
 import { installCore, manifest } from './bootstrap.js'
 import { spawn } from 'node:child_process'
@@ -16,7 +18,7 @@ import type { BrowserInstance } from './types.js'
 const win = process.platform === 'win32'
 const maxFrame = 256 * 1024
 type Endpoint = Omit<BrowserInstance, 'close'>
-type Reply = {resources?: number; resource?: string; stage?: string; shared?: boolean;
+type Reply = {host?: string; latest?: string; version?: string; resources?: number; resource?: string; stage?: string; shared?: boolean;
   received?: number; total?: number; elapsed?: number; id?: number; event?: string; error?: string; protocol?: number; result?: unknown; build?: string; challenge?: string}
 
 export function corePath() {
@@ -29,11 +31,11 @@ export function corePath() {
   const project = fileURLToPath(new URL('../../core/', import.meta.url))
   if (existsSync(path.join(project, 'Cargo.toml'))) {
     for (const mode of ['debug', 'release']) {
-      const file = path.join(project, 'target', mode, win ? 'orbi-core.exe' : 'orbi-core')
+      const file = path.join(project, 'target', mode, win ? 'orbi.exe' : 'orbi')
       if (existsSync(file)) return file
     }
   }
-  const installed = path.join(os.homedir(), '.orbibrowser/core/v1/bin', win ? 'orbi-core.exe' : 'orbi-core')
+  const installed = binary()
   return statSync(installed, { throwIfNoEntry: false })?.isFile() ? installed : null
 }
 
@@ -65,9 +67,9 @@ async function open() {
   starting ??= (async () => {
     const names = ['PATH', 'USER', 'HOME', 'LANG', 'TMPDIR', 'TEMP', 'TMP', 'SYSTEMROOT',
       'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR',
-      'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'ORBI_CORE_HOME','ORBI_CORE_PATH','ORBI_CORE_UPDATE_MODE','ORBI_CORE_VERSION']
+      'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'ORBI_CORE_HOME','ORBI_CORE_PATH','ORBI_TEST_RANDOM_PORT']
     const env = Object.fromEntries(names.map(k => [k, process.env[k]]))
-    const child = spawn(exe, ['serve'], { env, cwd: home, detached: true, stdio: 'ignore', windowsHide: true })
+    const child = spawn(exe, ['managed'], { env, cwd: home, detached: true, stdio: 'ignore', windowsHide: true })
     await once(child, 'spawn')
     child.unref()
     await delay(25)
@@ -86,7 +88,7 @@ class Link {
   private waiting?: { resolve: (v: Reply) => void; reject: (e: Error) => void }
   private ended = false
   private terminal?: Reply
-  constructor(readonly socket: Socket) {
+  constructor(readonly socket: Socket, readonly server?: string) {
     socket.on('close', () => {
       this.ended = true
       this.waiting?.reject(Error('CORE_DISCONNECTED'))
@@ -141,29 +143,33 @@ class Link {
   }
 
   async call<T>(method: string, params: object, prepared?: PreparedLaunch) {
-    const hello = await this.send({ id: 0, method: 'core.hello', protocol: 1, minimum:'0.2.0', exact:process.env.ORBI_CORE_VERSION })
+    const hello = await this.send({ id: 0, method: 'core.hello', protocol: 1, minimum:'0.3.0', token: this.server ? process.env.ORBI_SERVER_TOKEN : undefined, exact:process.env.ORBI_CORE_VERSION })
     if (hello.protocol !== 1 || hello.resources !== 1) throw Error('INCOMPATIBLE_CORE')
+    if (!this.server && method === 'browser.launch' && hello.latest && hello.version) notice(hello.version, hello.latest)
     let msg = await this.send({ id: 1, method, params })
     if (msg.event === 'grant' && msg.challenge && msg.build && prepared?.authorize) {
-      const grant = await prepared.authorize(msg.challenge, msg.build, prepared.request)
+      const grant = await prepared.authorize(msg.challenge, msg.build, prepared.request, this.server ? hello.host : undefined)
       msg = await this.send({ grant })
     }
     if (msg.id !== 1 || !msg.result) throw Error('INVALID_FRAME')
+    if (this.server && (method === 'browser.launch' || method === 'browser.connect')) {
+      return routed(this.server, msg.result as Endpoint) as T
+    }
     return msg.result as T
   }
 }
 
-export async function coreCall<T>(method: string, params: object) {
-  const link = new Link(await open())
+export async function coreCall<T>(method: string, params: object, server?: string) {
+  const link = new Link(server ? await serverSocket(server) : await open(), server)
   try { return await link.call<T>(method, params) }
   finally { link.socket.destroy() }
 }
 
-function instance(endpoint: Endpoint, params: object, owner?: Link): BrowserInstance {
+function instance(endpoint: Endpoint, params: object, owner?: Link, server?: string): BrowserInstance {
   let closing: Promise<void> | undefined
   async function close() {
     if (!owner) {
-      await coreCall('browser.close', { ...params, pid: endpoint.pid, wsEndpoint: endpoint.wsEndpoint })
+      await coreCall('browser.close', { ...params, pid: endpoint.pid, wsEndpoint: endpoint.wsEndpoint }, server)
       return
     }
     try {
@@ -174,20 +180,24 @@ function instance(endpoint: Endpoint, params: object, owner?: Link): BrowserInst
   return { ...endpoint, close: () => closing ??= close().catch(e => { closing = undefined; throw e }) }
 }
 
-export async function coreConnect(profile: string) {
+export async function coreConnect(profile: string, server?: string) {
+  if (server !== undefined) {
+    if (!server) throw Error('INVALID_CORE_URL')
+    return instance(await coreCall<Endpoint>('browser.connect', {profile}, server), {profile}, undefined, server)
+  }
   await profilePath(profile, false)
   const params = { root: profileRoot(), profile }
   return instance(await coreCall<Endpoint>('browser.connect', params), params)
 }
 
-export async function coreLaunch(executable: string, prepared: PreparedLaunch) {
+export async function coreLaunch(executable: string, prepared: PreparedLaunch, server?: string) {
   const { request, headless, args, startupUrls, profile } = prepared
-  const name = profile ? { root: profileRoot(), profile } : {}
-  const link = new Link(await open())
+  const name = profile ? { root: server ? undefined : profileRoot(), profile } : {}
+  const link = new Link(server ? await serverSocket(server) : await open(), server)
   try {
     const result = await link.call<Endpoint>('browser.launch',
-      { ...name, request, headless, args, startupUrls, executable, authorized: !!prepared.authorize }, prepared)
-    if (request.detached) { link.socket.destroy(); return instance(result, name) }
+      { ...name, request, headless, args, startupUrls, executable: server ? undefined : executable, authorized: !!prepared.authorize }, prepared)
+    if (request.detached) { link.socket.destroy(); return instance(result, name, undefined, server) }
     link.socket.unref()
     return instance(result, name, link)
   } catch (e) { link.socket.destroy(); throw e }

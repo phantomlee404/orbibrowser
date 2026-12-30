@@ -58,10 +58,12 @@ def license_options(key, route, proxy_config):
         raise RuntimeError("UNSUPPORTED_HOST")
     device = _installation()
 
-    def authorize(challenge, build, request):
+    def authorize(challenge, build, request, target=HOST):
+        if target not in ("linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"):
+            raise ValueError("UNSUPPORTED_HOST")
         if not re.fullmatch("[0-9a-f]{64}", challenge) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){4}", build):
             raise ValueError("INVALID_GRANT")
-        scope = dict(challenge=challenge, device=device, host=HOST, build=build,
+        scope = dict(challenge=challenge, device=device, host=target, build=build,
                      profileId=request.get("profileId", "-"), detached=request.get("detached", False))
         config = f'header = "Authorization: Bearer {key}"\ndata = {json.dumps(json.dumps(scope))}\n'
         if via:

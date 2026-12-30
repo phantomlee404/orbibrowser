@@ -60,7 +60,11 @@ func installCore(ctx context.Context, release coreRelease) (string, error) {
 	if err != nil || !filepath.IsAbs(home) {
 		return "", errors.New("INVALID_CORE_CACHE")
 	}
-	dir := filepath.Join(home, ".orbibrowser", "core", "v1", release.Version, pin.SHA256)
+	target := binaryPath()
+	if target == "" {
+		return "", errors.New("INVALID_CORE_CACHE")
+	}
+	dir := filepath.Dir(target)
 	if privateDir(dir, true) != nil {
 		return "", errors.New("INVALID_CORE_CACHE")
 	}
@@ -68,7 +72,7 @@ func installCore(ctx context.Context, release coreRelease) (string, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	target := filepath.Join(dir, name)
+
 	guard, err := acquireGuard(filepath.Join(dir, ".guard"), "Core", false, false, true)
 	if err != nil {
 		return "", err
@@ -78,13 +82,17 @@ func installCore(ctx context.Context, release coreRelease) (string, error) {
 		if !st.Mode().IsRegular() {
 			return "", errors.New("INVALID_CORE_CACHE")
 		}
-		if st.Size() == pin.Bytes {
-			if hash, err := digestFile(target); err == nil && hash == pin.SHA256 {
+		receipt, receiptErr := readSmall(filepath.Join(dir, "orbi.sha256"), 64)
+		if st.Size() == pin.Bytes || receiptErr == nil && st.Size() <= 128<<20 {
+			if hash, err := digestFile(target); err == nil && (hash == pin.SHA256 || receiptErr == nil && hash == string(receipt)) {
 				if runtime.GOOS != "windows" && st.Mode()&0100 == 0 {
 					return target, os.Chmod(target, 0700)
 				}
 				return target, nil
 			}
+		}
+		if receiptErr == nil {
+			return "", errors.New("CORE_INTEGRITY_FAILED")
 		}
 	} else if !os.IsNotExist(e) {
 		return "", e
@@ -118,5 +126,9 @@ func installCore(ctx context.Context, release coreRelease) (string, error) {
 	if file.Sync() != nil || file.Chmod(0700) != nil || file.Close() != nil {
 		return "", errors.New("INVALID_CORE_CACHE")
 	}
-	return target, os.Rename(file.Name(), target)
+	if err := os.Rename(file.Name(), target); err != nil {
+		return "", err
+	}
+	notice(release.Version, "")
+	return target, nil
 }

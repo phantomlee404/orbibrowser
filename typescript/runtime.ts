@@ -47,7 +47,7 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
     const requestedMajor = isKernelMajor(requested) ? requested : kernelMajor(requested)
     if (requestedMajor !== environmentMajor) {
       throw kernelMismatch(environmentDisplay,
-        local ? requested : await requestedKernelVersion(requested, channel), prepared.profile)
+        local ? requested : await requestedKernelVersion(requested, channel))
     }
   }
   if (local) {
@@ -59,7 +59,7 @@ export async function prepareRuntime(prepared: PreparedLaunch, resolve = executa
     browserVersion: requested ?? environmentMajor ?? undefined, releaseChannel: channel
   })
   if (metadata && compareVersions(item.version, metadata.kernelVersion) < 0) {
-    throw kernelMismatch(metadata.kernelVersion, item.version, prepared.profile)
+    throw kernelMismatch(metadata.kernelVersion, item.version)
   }
   // Do not advance profile metadata until the selected bundle has been verified.
   const ready = Object.assign(prepared, { targetPlatform, executable: shared

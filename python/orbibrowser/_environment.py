@@ -156,15 +156,13 @@ def legacy_kernel_version(directory):
     match = re.fullmatch(r"([0-9]+)\.[0-9]+\.[0-9]+\.[0-9]+", file.read_text("utf-8").strip())
     return {"major": match.group(1), "version": match.group(0)} if match else {}
 
-def kernel_mismatch(environment_version, requested_version, profile=None):
+def kernel_mismatch(environment_version, requested_version):
     if int(requested_version.split(".")[0]) <= int(environment_version.split(".")[0]):
         return RuntimeError(
             f"ENV_KERNEL_MISMATCH: environment kernel {environment_version}, "
             f"requested kernel {requested_version}. Persistent profiles cannot be downgraded."
         )
-    name = profile if profile is not None else "<profile>"
     return RuntimeError(
         f"ENV_KERNEL_MISMATCH: environment kernel {environment_version}, "
-        f"requested kernel {requested_version}. Run \"orbi upgrade {name} --kernel "
-        f"{requested_version}\" before launching."
+        f"requested kernel {requested_version}. Use a new profile for a different kernel major."
     )

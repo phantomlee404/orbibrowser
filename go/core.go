@@ -2,16 +2,17 @@ package orbibrowser
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/text/unicode/norm"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -28,15 +29,8 @@ func corePath() string {
 	}
 	// A compiled Go application must not resolve executables relative to
 	// a source path embedded on a different build machine.
-	if home, err := os.UserHomeDir(); err == nil {
-		name := "orbi-core"
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		path := filepath.Join(home, ".orbibrowser", "core", "v1", "bin", name)
-		if isRegularFile(path) {
-			return path
-		}
+	if path := binaryPath(); isRegularFile(path) {
+		return path
 	}
 	return ""
 }
@@ -85,10 +79,10 @@ func openCore(ctx context.Context) (net.Conn, error) {
 			return nil, err
 		}
 	}
-	cmd := exec.Command(exe, "serve")
+	cmd := exec.Command(exe, "managed")
 	cmd.Dir = home
 	cmd.Env = []string{}
-	for _, key := range strings.Fields("PATH USER HOME LANG TMPDIR TEMP TMP SYSTEMROOT USERPROFILE APPDATA LOCALAPPDATA DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR XAUTHORITY DBUS_SESSION_BUS_ADDRESS ORBI_CORE_HOME ORBI_CORE_PATH ORBI_CORE_UPDATE_MODE ORBI_CORE_VERSION") {
+	for _, key := range strings.Fields("PATH USER HOME LANG TMPDIR TEMP TMP SYSTEMROOT USERPROFILE APPDATA LOCALAPPDATA DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR XAUTHORITY DBUS_SESSION_BUS_ADDRESS ORBI_CORE_HOME ORBI_CORE_PATH ORBI_TEST_RANDOM_PORT") {
 		if val, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+val)
 		}
@@ -112,7 +106,7 @@ func openCore(ctx context.Context) (net.Conn, error) {
 }
 
 func coreGreeting() object {
-	req := object{"method": "core.hello", "id": 0, "protocol": 1, "minimum": "0.2.0"}
+	req := object{"method": "core.hello", "id": 0, "protocol": 1, "minimum": "0.3.0"}
 	if v, ok := os.LookupEnv("ORBI_CORE_VERSION"); ok {
 		req["exact"] = v
 	}
@@ -120,6 +114,7 @@ func coreGreeting() object {
 }
 
 type coreReply struct {
+	Host, Latest, Version          string
 	Resources                      int
 	Resource, Stage                string
 	Received, Total, Elapsed       uint64
@@ -233,7 +228,16 @@ func coreDeadline(ctx context.Context, method string, now time.Time) time.Time {
 }
 
 func coreRequest(ctx context.Context, method string, p object, auth *authorization, profile string, detached bool) (*Instance, error) {
-	c, err := openCore(ctx)
+	return requestAt(ctx, method, p, auth, profile, detached, "")
+}
+func requestAt(ctx context.Context, method string, p object, auth *authorization, profile string, detached bool, server string) (*Instance, error) {
+	var c net.Conn
+	var err error
+	if server != "" {
+		c, err = dialServer(ctx, server)
+	} else {
+		c, err = openCore(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -246,19 +250,26 @@ func coreRequest(ctx context.Context, method string, p object, auth *authorizati
 	c.SetDeadline(coreDeadline(ctx, method, time.Now()))
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	hello, err := rpc(c, coreGreeting())
+	hello, err := rpc(c, serverGreeting(server))
 	if err != nil {
 		return nil, err
 	}
 	if hello.Protocol != 1 || hello.Resources != 1 {
 		return nil, errors.New("INCOMPATIBLE_CORE")
 	}
+	if server == "" && method == "browser.launch" && hello.Latest != "" {
+		notice(hello.Version, hello.Latest)
+	}
 	reply, err := rpc(c, object{"method": method, "id": 1, "params": p})
 	if err != nil {
 		return nil, err
 	}
 	if reply.Event == "grant" && auth != nil {
-		grant, err := auth.grant(ctx, reply.Challenge, reply.Build, profile, detached)
+		var target string
+		if server != "" {
+			target = hello.Host
+		}
+		grant, err := auth.grant(ctx, reply.Challenge, reply.Build, profile, detached, target)
 		if err != nil {
 			return nil, err
 		}
@@ -277,10 +288,18 @@ func coreRequest(ctx context.Context, method string, p object, auth *authorizati
 	if method == "browser.close" {
 		return b, nil
 	}
+	if server != "" {
+		if err := routeServer(b, server); err != nil {
+			return nil, err
+		}
+	}
 	if detached {
 		closeParams := object{"profile": p["profile"], "root": p["root"], "pid": b.PID, "wsEndpoint": b.WSEndpoint}
 		b.stop = func() error {
-			_, err := coreRequest(context.Background(), "browser.close", closeParams, nil, "", true)
+			if server != "" {
+				delete(closeParams, "root")
+			}
+			_, err := requestAt(context.Background(), "browser.close", closeParams, nil, "", true, server)
 			return err
 		}
 	} else {
@@ -319,7 +338,15 @@ func coreLaunch(ctx context.Context, o Options, selection runtimeSelection, dir 
 			req["detached"] = true
 		}
 	}
-	b, err := coreRequest(ctx, "browser.launch", params, auth, profile, o.Detached)
+	if o.CoreURL != "" {
+		delete(params, "root")
+		delete(params, "executable")
+		if o.Profile != "" {
+			profile = fmt.Sprintf("%x", sha256.Sum256([]byte(norm.NFC.String(o.Profile))))
+			req["profileId"] = profile
+		}
+	}
+	b, err := requestAt(ctx, "browser.launch", params, auth, profile, o.Detached, o.CoreURL)
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

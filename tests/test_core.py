@@ -22,7 +22,7 @@ class CoreTests(unittest.TestCase):
         manifest = {"version": "1.2.3", "protocol": 1, "targets": {_bootstrap.HOST: pin}}
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
                 patch.object(_bootstrap, "build_opener") as build, \
-                patch.dict(os.environ, ORBI_CORE_BASE_URL="http://127.0.0.1:1234"):
+                patch.dict(os.environ, LOCALAPPDATA=tmp, ORBI_CORE_BASE_URL="http://127.0.0.1:1234"):
             opener = build.return_value
             response = opener.open.return_value.__enter__.return_value
             response.status = 200
@@ -32,6 +32,15 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(opener.addheaders, [("User-Agent", "OrbiBrowser-Python CoreBootstrap/1.2.3")])
             self.assertEqual(_bootstrap.install(manifest), target)
             opener.open.assert_called_once()
+
+    def test_explicit_roots_do_not_require_user_home(self):
+        import tempfile
+        from orbibrowser import _core, _fonts
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", side_effect=RuntimeError), \
+                patch.dict(os.environ, ORBI_CORE_HOME=tmp, ORBI_FONT_ROOT=tmp):
+            self.assertEqual(_core._home(), Path(tmp))
+            self.assertEqual(_fonts.font_root(), Path(tmp))
 
     def test_invalid_override_fails_before_preflight(self):
         with patch.dict(os.environ, ORBI_CORE_PATH="relative"):

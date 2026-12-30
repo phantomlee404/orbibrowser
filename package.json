@@ -1,6 +1,6 @@
 {
   "name": "orbibrowser",
-  "version": "0.1.0-dev.0",
+  "version": "0.2.0",
   "description": "Launch OrbiBrowser, manage local profiles and connect any CDP client.",
   "homepage": "https://orbibrowser.com/",
   "repository": {
@@ -18,13 +18,9 @@
       "default": "./dist/typescript/index.js"
     }
   },
-  "bin": {
-    "orbi": "./dist/cli/index.js"
-  },
   "files": [
     "dist/typescript/*.js",
     "dist/typescript/*.d.ts",
-    "dist/cli/*.js",
     "contract/*.json",
     "docs"
   ],
@@ -38,11 +34,9 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "postbuild": "node -e \"require('node:fs').chmodSync('dist/cli/index.js', 0o755)\"",
     "prepare": "npm run build",
     "test:types": "tsc -p tests/tsconfig.json",
-    "test": "npm run build && npm run test:types && node --test tests/*.test.mjs",
-    "orbi": "node ./dist/cli/index.js"
+    "test": "npm run build && npm run test:types && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "fs-native-extensions": "1.6.0"

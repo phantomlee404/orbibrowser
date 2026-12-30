@@ -6,7 +6,7 @@ import { curl } from './city.js'
 import { errorCode } from './errors.js'
 import type { LaunchRequest } from './internal.js'
 import type { LicenseRoute } from './types.js'
-import { host } from './host.js'
+import { host, isHost } from './host.js'
 import { profileRoot } from './profile.js'
 
 interface LaunchGrant {
@@ -18,7 +18,7 @@ interface LaunchGrant {
 }
 
 export type Authorize = (
-  challenge: string, build: string, request: Pick<LaunchRequest, 'profileId' | 'detached'>
+  challenge: string, build: string, request: Pick<LaunchRequest, 'profileId' | 'detached'>, target?: string
 ) => Promise<LaunchGrant>
 
 async function installation() {
@@ -58,9 +58,10 @@ export async function licenseOptions(
   const via = local || route === 'direct' ? undefined : proxyConfig
   if (!host) throw Error('UNSUPPORTED_HOST')
   const device = await installation()
-  return async (challenge, build, request) => {
+  return async (challenge, build, request, target = host!) => {
+    if (!isHost(target)) throw Error("UNSUPPORTED_HOST")
     if (!/^[0-9a-f]{64}$/.test(challenge) || !/^\d+(?:\.\d+){4}$/.test(build)) throw Error('INVALID_GRANT')
-    const scope = { challenge, device, host, build,
+    const scope = { challenge, device, host: target, build,
       profileId: request.profileId ?? '-', detached: !!request.detached }
     const config = [`header = "Authorization: Bearer ${key}"`,
       `data = ${JSON.stringify(JSON.stringify(scope))}`, ...(via ? [via] : [])].join('\n')

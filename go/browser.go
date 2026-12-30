@@ -22,6 +22,7 @@ import (
 // Options selects the lifecycle. An empty profile creates a temporary browser.
 // Detached requires a named profile. Headless is the default.
 type Options struct {
+	CoreURL        string
 	Profile        string
 	Detached       bool
 	Headed         bool
@@ -145,6 +146,20 @@ func LaunchContext(parent context.Context, o Options) (*Instance, error) {
 	auth, err := license()
 	if err != nil {
 		return nil, err
+	}
+	if o.CoreURL != "" {
+		if _, _, e := serverAddress(o.CoreURL); e != nil {
+			return nil, e
+		}
+		if o.BrowserVersion != "" || o.ReleaseChannel != "" {
+			return nil, errors.New("SERVER_MANAGED_RESOURCE")
+		}
+		if o.Platform != "" && !validTargetPlatform(o.Platform) {
+			return nil, errors.New("INVALID_TARGET_PLATFORM")
+		}
+		ctx, cancel := context.WithTimeout(parent, 150*time.Second)
+		defer cancel()
+		return coreLaunch(ctx, o, runtimeSelection{}, "", auth)
 	}
 	if _, err = useCore(); err != nil {
 		return nil, err

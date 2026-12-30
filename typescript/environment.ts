@@ -139,10 +139,10 @@ export async function legacyKernelVersion(directory: string) {
   return match ? { major: match[1], version: text } : null
 }
 
-export function kernelMismatch(environmentVersion: string, requestedVersion: string, profile?: string) {
+export function kernelMismatch(environmentVersion: string, requestedVersion: string) {
   const newerMajor = Number(requestedVersion.split('.')[0]) > Number(environmentVersion.split('.')[0])
   const advice = newerMajor
-    ? `Run "orbi upgrade ${profile ?? '<profile>'} --kernel ${requestedVersion}" before launching.`
+    ? 'Use a new profile for a different kernel major.'
     : 'Use a matching or newer build in the same major line. Profile downgrades are not supported.'
   const error = Error(`ENV_KERNEL_MISMATCH: environment kernel ${environmentVersion}, requested kernel ${requestedVersion}. ${advice}`)
   return Object.assign(error, { code: 'ENV_KERNEL_MISMATCH' })

@@ -79,6 +79,7 @@ export interface LicenseOptions {
 
 /** Flat options for launch(). A detached browser requires a named profile. */
 export type LaunchOptions = KernelOptions & LicenseOptions & ProfileSettings & RuntimeOptions & {
+  coreUrl?: string
   /** A nonnegative safe integer or 32 hexadecimal digits. */
   seed?: number | string
 } & (

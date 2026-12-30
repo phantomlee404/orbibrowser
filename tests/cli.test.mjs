@@ -7,7 +7,6 @@ import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { readEnvironment, writeEnvironment } from '../dist/typescript/environment.js'
 import { installKernel } from '../dist/typescript/kernel.js'
@@ -17,25 +16,9 @@ import { profilePath } from '../dist/typescript/profile.js'
 const run = promisify(execFile)
 const python = (code, ...args) => run(process.env.PYTHON ?? 'python3', ['-B', '-c', code, ...args])
 const digest = data => createHash('sha256').update(data).digest('hex')
-const cli = (args, env) => run(process.execPath, [fileURLToPath(new URL('../dist/cli/index.js', import.meta.url)), ...args],
-  { env: { ...process.env, ...env } })
+import { upgradeEnvironment, environmentInfo } from '../dist/typescript/upgrade.js'
 
-test('CLI privacy: reject unexpected flags and omit filesystem paths from errors', async t => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'orbi-private-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  const env = { ORBI_CACHE_ROOT: path.join(root, 'file', 'directory') }
-  await writeFile(path.join(root, 'file'), 'fixture')
-  for (const flag of ['--channel=private-value', '--private-option']) {
-    await assert.rejects(cli(['install', flag], env), e => e.stderr.trim() === 'orbi: UNKNOWN_OPTION')
-  }
-  await assert.rejects(cli(['install', '--channel'], env),
-    e => e.stderr.trim() === 'orbi: MISSING_FLAG_VALUE: --channel')
-  if (process.platform !== 'win32' && host) {
-    await assert.rejects(cli(['list'], env), e => e.stderr.trim() === 'orbi: ENOTDIR')
-  }
-})
-
-test('orbi CLI reports environments and upgrades only across major versions', {
+test('SDK reports environments and upgrades only across major versions', {
   skip: !host
 }, async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'orbi-cli-'))
@@ -95,43 +78,24 @@ with zipfile.ZipFile(sys.argv[1], 'w') as bundle:
   assert.ok((await cached()).some(name => name.includes(`-${version(159, 3)}-`)))
   assert.ok((await cached()).some(name => name.includes(`-${version(159, 2)}-`)))
 
-  await assert.rejects(cli(['info', 'missing'], env), /PROFILE_NOT_FOUND/)
-  const info = await cli(['info', 'work'], env)
-  assert.match(info.stdout, /targetPlatform: windows/)
-  assert.match(info.stdout, new RegExp(`kernelVersion: ${version(159, 1).replaceAll('.', '\\.')}`))
-
-  assert.match((await cli(['install', '159'], env)).stdout, /kernel: 159\.0\.7977\.82\.3 \(stable\)/)
-  assert.match((await cli(['upgrade'], env)).stdout, /kernel: 160\.0\.7977\.82\.1 \(stable\)/)
-  assert.match((await cli(['install'], env)).stdout, /kernel: 160\.0\.7977\.82\.1 \(stable\)/)
-  assert.equal(calls, 4)
-  assert.equal((await readEnvironment(directory)).kernelVersion, version(159, 1))
-  const offline = { ...env, ORBI_RELEASE_MANIFEST: path.join(root, 'not-present') }
-  const listed = await cli(['list'], offline)
-  assert.deepEqual(listed.stdout.trim().split(/\r?\n/),
-    [`host: ${host}`, version(160, 1), version(159, 3), version(159, 2)])
-  await assert.rejects(cli(['install', '162'], env), /KERNEL_NOT_PUBLISHED/)
-  await assert.rejects(cli(['install', '159', '160'], env), /USAGE/)
-  await assert.rejects(cli(['upgrade', '--kernel', '159'], env), /UNKNOWN_OPTION/)
-  await assert.rejects(cli(['install', '--channel', 'stable', '--channel', 'preview'], env), /DUPLICATE_OPTION/)
-  await assert.rejects(cli(['install', '--platform', 'windows'], env), /UNKNOWN_OPTION/)
-
-  const upgraded = await cli(['upgrade', 'work', '--kernel', '160'], env)
-  assert.match(upgraded.stdout, new RegExp(`kernel: ${version(159, 1).replaceAll('.', '\\.')} -> ${version(160, 1).replaceAll('.', '\\.')}`))
-  assert.deepEqual(await readEnvironment(directory),
-    { version: 1, targetPlatform: 'windows', kernelVersion: version(160, 1) })
-  assert.ok((await readFile(upgraded.stdout.match(/executable: (.+)/)[1].trim())).length > 0)
-  assert.equal(calls, 4)
-  const afterUpgrade = await cached()
-  assert.equal(afterUpgrade.length, 3)
-  assert.ok(afterUpgrade.some(name => name.includes(`-${version(160, 1)}-`)))
-  assert.ok(afterUpgrade.some(name => name.includes(`-${version(159, 3)}-`)))
-  assert.ok(afterUpgrade.some(name => name.includes(`-${version(159, 2)}-`)))
-
-  await assert.rejects(cli(['upgrade', 'work', '--kernel', '159'], env), /KERNEL_DOWNGRADE_NOT_ALLOWED/)
-  await assert.rejects(cli(['upgrade', 'work', '--kernel', '160'], env), /KERNEL_UPGRADE_NOT_REQUIRED/)
-  await assert.rejects(cli(['upgrade', 'work', '--kernel', '161'], env), /KERNEL_NOT_PUBLISHED/)
+  await assert.rejects(environmentInfo('missing'), /PROFILE_NOT_FOUND/)
+  const info = await environmentInfo('work')
+  assert.equal(info.targetPlatform, 'windows')
+  assert.equal(info.kernelVersion, version(159, 1))
+  await installKernel({browserVersion:'159'})
+  await installKernel()
+  assert.equal(calls,4)
+  await assert.rejects(installKernel({browserVersion:'162'}), /KERNEL_NOT_PUBLISHED/)
+  const upgrade = kernel => upgradeEnvironment({profile:'work', kernel})
+  const upgraded = await upgrade('160')
+  assert.equal(upgraded.from, version(159, 1))
+  assert.equal(upgraded.to, version(160, 1))
+  assert.ok((await readFile(upgraded.executable)).length > 0)
+  assert.equal((await cached()).length, 3)
+  await assert.rejects(upgrade('159'), /KERNEL_DOWNGRADE_NOT_ALLOWED/)
+  await assert.rejects(upgrade('160'), /KERNEL_UPGRADE_NOT_REQUIRED/)
+  await assert.rejects(upgrade('161'), /KERNEL_NOT_PUBLISHED/)
   assert.equal((await readEnvironment(directory)).kernelVersion, version(160, 1))
-  const preview = await cli(['install', '--channel', 'preview'], env)
-  assert.match(preview.stdout, /kernel: 161\.0\.7977\.82\.1 \(preview\)/)
+  await installKernel({releaseChannel:'preview'})
   assert.equal(calls, 5)
 })

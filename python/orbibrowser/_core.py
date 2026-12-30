@@ -11,7 +11,7 @@ from threading import Lock, Thread
 import time
 import weakref
 
-from . import _bootstrap
+from . import _bootstrap, _server, _notice
 from ._profile import profile_root, profile_path
 
 _MAX = 256 * 1024
@@ -44,17 +44,18 @@ def executable():
     project = Path(__file__).resolve().parents[2] / "core"
     if (project / "Cargo.toml").is_file():
         for mode in ("debug", "release"):
-            path = project / "target" / mode / ("orbi-core.exe" if _WIN else "orbi-core")
+            path = project / "target" / mode / ("orbi.exe" if _WIN else "orbi")
             if path.is_file():
                 return path
-    installed = Path.home() / ".orbibrowser/core/v1/bin" / ("orbi-core.exe" if _WIN else "orbi-core")
+    installed = _notice.binary()
     if installed.is_file():
         return installed
     raise RuntimeError("CORE_NOT_INSTALLED")
 
 
 def _home():
-    folder = Path(os.environ.get("ORBI_CORE_HOME", Path.home() / ".orbibrowser/runtime/v1"))
+    override = os.environ.get("ORBI_CORE_HOME")
+    folder = Path(override) if override is not None else Path.home() / ".orbibrowser/runtime/v1"
     if not folder.is_absolute() or ".." in folder.parts:
         raise RuntimeError("INVALID_CORE_HOME")
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -95,8 +96,8 @@ def _open():
             "PATH", "HOME", "USER", "LANG", "TMP", "TEMP", "TMPDIR", "USERPROFILE",
             "SYSTEMROOT", "LOCALAPPDATA", "APPDATA", "DISPLAY", "WAYLAND_DISPLAY",
             "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "ORBI_CORE_HOME",
-            "ORBI_CORE_PATH", "ORBI_CORE_UPDATE_MODE", "ORBI_CORE_VERSION"}}
-        p = subprocess.Popen([str(path), "serve"], env=env, cwd=folder,
+            "ORBI_CORE_PATH", "ORBI_TEST_RANDOM_PORT"}}
+        p = subprocess.Popen([str(path), "managed"], env=env, cwd=folder,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=not _WIN,
                              creationflags=subprocess.DETACHED_PROCESS if _WIN else 0)
@@ -111,13 +112,20 @@ def _open():
 
 
 class _Link:
-    def __init__(self):
-        self.stream = _open()
+    pipe = _WIN
+    server = None
+
+    def __init__(self, server=None):
+        self.server = server
+        self.pipe = _WIN and server is None
+        self.stream = _open() if server is None else _server.open_server(server)
         _LINKS.add(self)
         try:
             self.send({"id": 0, "method": "core.hello", "protocol": 1,
-                       "minimum": "0.2.0", "exact": os.environ.get("ORBI_CORE_VERSION")})
+                       "minimum": "0.3.0", "token": os.environ.get("ORBI_SERVER_TOKEN") if server else None, "exact": os.environ.get("ORBI_CORE_VERSION")})
             self.hello = self.read()
+            if server:
+                self.stream.settimeout(180)
             if self.hello.get("protocol") != 1 or self.hello.get("resources") != 1:
                 raise RuntimeError("INCOMPATIBLE_CORE")
         except BaseException:
@@ -130,7 +138,7 @@ class _Link:
         if not 0 < len(data) <= _MAX:
             raise RuntimeError("INVALID_FRAME")
         frame = struct.pack("<I", len(data)) + data
-        if _WIN:
+        if self.pipe:
             if self.stream.write(frame) != len(frame):
                 raise RuntimeError("CORE_DISCONNECTED")
         else:
@@ -139,7 +147,7 @@ class _Link:
     def exact(self, size):
         data = bytearray()
         while len(data) < size:
-            read = self.stream.read if _WIN else self.stream.recv
+            read = self.stream.read if self.pipe else self.stream.recv
             part = read(size - len(data))
             if not part:
                 raise RuntimeError("CORE_DISCONNECTED")
@@ -158,6 +166,8 @@ class _Link:
         return msg
 
     def call(self, method, params, number=1, authorize=None):
+        if method == "browser.launch" and not self.server and self.hello.get("latest"):
+            _notice.notice(self.hello["version"], self.hello["latest"])
         self.send({"id": number, "method": method, "params": params})
         msg = self.read()
         while msg.get("event") == "progress":
@@ -165,21 +175,23 @@ class _Link:
             resource_status(msg)
             msg = self.read()
         if msg.get("event") == "grant" and authorize:
-            grant = authorize(msg["challenge"], msg["build"], params["request"])
+            grant = authorize(msg["challenge"], msg["build"], params["request"], self.hello["host"]) if self.server else authorize(msg["challenge"], msg["build"], params["request"])
             self.send({"grant": grant})
             msg = self.read()
         if method == "browser.close" and msg.get("event") == "browser.exited":
             return True
         if msg.get("id") != number or "result" not in msg:
             raise RuntimeError("INVALID_FRAME")
+        if self.server and method in ("browser.launch", "browser.connect"):
+            return _server.endpoint(self.server, msg["result"])
         return msg["result"]
 
     def close(self):
         self.stream.close()
 
 
-def call(method, params):
-    link = _Link()
+def call(method, params, server=None):
+    link = _Link(server)
     try:
         return link.call(method, params)
     finally:
@@ -187,7 +199,8 @@ def call(method, params):
 
 
 class Instance:
-    def __init__(self, endpoint, link, profile):
+    def __init__(self, endpoint, link, profile, server=None):
+        self._server = server
         self.pid, self.port = endpoint["pid"], endpoint["port"]
         self.cdp_url, self.ws_endpoint = endpoint["cdpUrl"], endpoint["wsEndpoint"]
         self._link = link
@@ -212,7 +225,7 @@ class Instance:
                 finally:
                     self._link.close()
             else:
-                call("browser.close", dict(self._profile, pid=self.pid, wsEndpoint=self.ws_endpoint))
+                call("browser.close", dict(self._profile, pid=self.pid, wsEndpoint=self.ws_endpoint), self._server)
             self._closed = True
 
     def __enter__(self):
@@ -222,23 +235,30 @@ class Instance:
         self.close()
 
 
-def connect(profile):
+def connect(profile, server=None):
+    if server is not None:
+        name = dict(profile=profile)
+        return Instance(call("browser.connect", name, server), None, name, server)
     profile_path(profile, create=False)
     name = dict(profile=profile, root=str(profile_root()))
     return Instance(call("browser.connect", name), None, name)
 
 
-def launch(prepared, profile):
-    name = dict(profile=profile, root=str(profile_root())) if profile else {}
+def launch(prepared, profile, server=None):
+    name = dict(profile=profile) if profile is not None else {}
+    if name and server is None:
+        name["root"] = str(profile_root())
     authorize = prepared["authorize"]
     args = {k: prepared[k] for k in ("headless", "args", "startupUrls", "request")}
-    args.update(name, executable=str(prepared["executable"]), authorized=bool(authorize))
-    link = _Link()
+    if server is None:
+        args["executable"] = str(prepared["executable"])
+    args.update(name, authorized=bool(authorize))
+    link = _Link(server)
     try:
         endpoint = link.call("browser.launch", args, authorize=authorize)
         if prepared["request"].get("detached"):
             link.close()
-            return Instance(endpoint, None, name)
+            return Instance(endpoint, None, name, server)
         return Instance(endpoint, link, None)
     except BaseException:
         link.close()

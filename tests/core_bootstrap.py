@@ -12,11 +12,10 @@ import tempfile
 from threading import Thread
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "python"))
+from core_lifecycle import ROOT, EXE, IPC_FILE, SUFFIX, TEMP_ROOT, WIN, gone, wait_for
 from orbibrowser._host import HOST
 
-binary = (ROOT / "core/target/debug" / ("orbi-core.exe" if os.name == "nt" else "orbi-core")).read_bytes()
+binary = EXE.read_bytes()
 digest = sha256(binary).hexdigest()
 
 
@@ -44,7 +43,10 @@ def check(root, port):
     shutil.copyfile(ROOT / "package.json", root / "package.json")
     for folder in ("contract", "go"):
         (root / folder / "core.json").write_text(json.dumps(pin))
-    (root / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
+    if WIN:
+        shutil.copytree(ROOT / "node_modules", root / "node_modules")
+    else:
+        (root / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
     (root / "go/pin_test.go").write_text('''package orbibrowser
 import ("context"; "testing"; "fmt"; "encoding/json")
 func TestPinned(t *testing.T) {
@@ -54,26 +56,35 @@ func TestPinned(t *testing.T) {
   var s struct{PID int}; if json.Unmarshal(r.Result,&s)!=nil||s.PID<2{t.Fatal("bad pid")};fmt.Println(s.PID)
 }
 ''')
-    subprocess.run(["go", "test", "-c", "-o", str(root / "client")], cwd=root / "go", check=True)
-    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root), PYTHONPATH=str(root / "python"),
+    subprocess.run(["go", "test", "-c", "-o", str(root / ("client" + SUFFIX))], cwd=root / "go", check=True)
+    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root), LOCALAPPDATA=str(root), PYTHONPATH=str(root / "python"),
                ORBI_CORE_HOME=str(root / "ipc"), ORBI_CORE_BASE_URL=f"http://127.0.0.1:{port}")
     env.pop("ORBI_CORE_PATH", None)
     clients = [
         [sys.executable, "-B", "-c", 'from orbibrowser import _core; print(_core.call("core.status", {})["pid"])'],
-        ["node", "dist/cli/index.js", "core", "status"],
-        [str(root / "client"), "-test.run", "TestPinned"],
+        ["node", "--input-type=module", "-e", """import {coreCall} from './dist/typescript/core.js';console.log(JSON.stringify(await coreCall('core.status',{})))"""],
+        [str(root / ("client" + SUFFIX)), "-test.run", "TestPinned"],
     ]
+
+    notifications = []
 
     def invoke(i):
         proc = subprocess.run(clients[i % 3], env=env, cwd=root, capture_output=True, text=True, timeout=40)
         assert proc.returncode == 0, (proc.stdout, proc.stderr)
+        if "installed successfully." in proc.stderr:
+            notifications.append(i)
         return json.loads(proc.stdout)["pid"] if i % 3 == 1 else int(proc.stdout.splitlines()[0])
 
     with ThreadPoolExecutor(max_workers=20) as pool:
         ids = set(pool.map(invoke, range(20)))
+    assert len(notifications) == 1, notifications
     assert len(ids) == Mirror.count == 1, (ids, Mirror.count)
     print("20 clients, three languages, one HTTP download, one Core", flush=True)
-    target = next((root / ".orbibrowser").rglob("orbi-core-*"))
+    target = root / ("OrbiBrowser/bin/orbi.exe" if WIN else ".orbibrowser/bin/orbi")
+    if WIN:
+        # Windows holds an executable image open until its last process exits.
+        subprocess.run([target, "shutdown"], env=env, check=True, capture_output=True, timeout=10)
+        wait_for(lambda: gone(next(iter(ids))))
     assert sha256(target.read_bytes()).hexdigest() == digest
     # Use a new runtime, so a connected client cannot bypass bootstrap.
     for i, cmd in enumerate(clients):
@@ -87,7 +98,7 @@ func TestPinned(t *testing.T) {
     invoke(0)
     assert sha256(target.read_bytes()).hexdigest() == digest
     print("all clients rejected corrupt downloads; verified repair passed", flush=True)
-    # Change the SDK pin, not the binary: exercise side-by-side paths and
+    # Change the SDK pin, not the binary: exercise fixed-path paths and
     # compatible service reuse without claiming a second signed release.
     old_pid = invoke(2)
     pin["version"] = "999.0.1"
@@ -95,18 +106,18 @@ func TestPinned(t *testing.T) {
     downloads = Mirror.count
     assert invoke(0) == invoke(1) == old_pid and Mirror.count == downloads
     env["ORBI_CORE_HOME"] = str(root / "new-pin")
-    assert invoke(1) != old_pid and Mirror.count == downloads + 1
+    assert invoke(1) != old_pid and Mirror.count == downloads
     assert invoke(2) == invoke(0)
-    assert (target.parents[2] / "999.0.1" / digest / target.name).read_bytes() == target.read_bytes()
-    print("compatible pin upgrade, previous SDK reuse and side-by-side cache passed", flush=True)
+    assert sha256(target.read_bytes()).hexdigest() == digest
+    print("compatible pin upgrade, SDK reuse and fixed-path cache passed", flush=True)
     deadline = time.monotonic() + 40
-    while list(root.glob("*/core.sock")):
+    while list(root.glob("*/" + IPC_FILE)):
         assert time.monotonic() < deadline
         time.sleep(.2)
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="ob-", dir="/tmp") as folder, ThreadingHTTPServer(("127.0.0.1", 0), Mirror) as http:
+    with tempfile.TemporaryDirectory(prefix="ob-", dir=TEMP_ROOT) as folder, ThreadingHTTPServer(("127.0.0.1", 0), Mirror) as http:
         Thread(target=http.serve_forever, daemon=True).start()
         try:
             check(Path(folder), http.server_port)

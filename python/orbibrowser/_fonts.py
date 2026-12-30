@@ -46,7 +46,8 @@ def _base_url():
 
 
 def font_root():
-    root = Path(os.environ.get("ORBI_FONT_ROOT", Path.home() / ".orbibrowser" / "fonts"))
+    override = os.environ.get("ORBI_FONT_ROOT")
+    root = Path(override) if override is not None else Path.home() / ".orbibrowser" / "fonts"
     if not root.is_absolute() or ".." in root.parts:
         raise ValueError("INVALID_FONT_ROOT")
     return root

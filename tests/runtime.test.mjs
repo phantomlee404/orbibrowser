@@ -129,7 +129,7 @@ test('environment metadata and patch-level kernel resolution stay consistent acr
     assert.equal(error.code, 'ENV_KERNEL_MISMATCH')
     assert.match(error.message, /environment kernel 159\.0\.8154\.112\.2/)
     assert.match(error.message, /requested kernel 160\.0\.1\.1\.1/)
-    assert.match(error.message, /orbi upgrade work --kernel 160/)
+    assert.match(error.message, /Use a new profile for a different kernel major/)
     return true
   })
 
@@ -161,13 +161,8 @@ test('environment metadata and patch-level kernel resolution stay consistent acr
 import json
 from orbibrowser._environment import read_environment, write_environment
 from orbibrowser._runtime import prepare_runtime
-from pathlib import Path
-import os, tempfile
-root = Path(tempfile.mkdtemp())
-d = root / 'profiles' / 'p'
-import hashlib
-d = root / hashlib.sha256(b'work').hexdigest()
-d.mkdir(mode=0o700, parents=True)
+from orbibrowser._profile import profile_path
+d = profile_path("work")
 write_environment(d, {'targetPlatform': 'windows', 'kernelVersion': '159.0.8154.112.1'})
 prepared = {'directory': d, 'profile': 'work', 'request': {'stableOptions': {'platform': 'windows'}, 'runtime': {}}, 'kernel': {}}
 from unittest.mock import patch
@@ -175,7 +170,7 @@ with patch("orbibrowser._kernel._install", return_value="fixture"):
     prepare_runtime(prepared)
 print(json.dumps({'kernel': prepared['kernel'], 'env': read_environment(d)}))
 `, {
-    ORBI_PROFILE_ROOT: profileRoot,
+    ORBI_PROFILE_ROOT: path.join(root, 'python-profiles'),
     ORBI_FONT_ROOT: fontRoot,
     ORBI_FONT_BASE_URL: 'http://127.0.0.1:1',
     ORBI_RELEASE_MANIFEST: manifest

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "orbibrowser"
 description = "Launch OrbiBrowser, manage local profiles and connect any CDP client."
-version = "0.1.0.dev0"
+version = "0.2.0"
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"

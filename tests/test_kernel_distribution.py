@@ -47,7 +47,8 @@ class DistributionTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        self.override(patch.dict(os.environ, {"ORBI_CACHE_ROOT": str(self.root)}, clear=True))
+        self.override(patch.dict(os.environ, {"ORBI_CACHE_ROOT": str(self.root),
+                                               "ORBI_FONT_ROOT": str(self.root / "fonts")}, clear=True))
         self.override(patch.object(kernel, "HOST", "linux-x64"))
         self.run = self.override(patch.object(subprocess, "run", side_effect=AssertionError("unexpected process")))
 
@@ -100,7 +101,7 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(resolve({}), "159.0.8154.112.2")
             with self.assertRaisesRegex(RuntimeError, "ENV_KERNEL_MISMATCH"):
                 resolve({"browserVersion": BUILD})
-            with self.assertRaisesRegex(RuntimeError, "ENV_KERNEL_MISMATCH"):
+            with self.assertRaisesRegex(RuntimeError, "ENV_KERNEL_MISMATCH.*Use a new profile"):
                 resolve({"browserVersion": "160"})
 
     def test_local_override_and_explicit_executable(self):

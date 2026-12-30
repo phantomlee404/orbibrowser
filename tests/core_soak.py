@@ -23,7 +23,7 @@ def sample(pid, start, cycles, event):
 
 
 def soak(home, duration, interval, workers):
-    os.environ.update(ORBI_CORE_HOME=str(home), ORBI_CORE_PATH=str(BIN / "orbi-core"),
+    os.environ.update(ORBI_CORE_HOME=str(home), ORBI_CORE_PATH=str(BIN / "orbi"),
                       ORBI_PROFILE_ROOT=str(home.parent / "profiles"), ORBI_PREFETCH_FONTS="0",
                       ORBI_FONT_BASE_URL="http://127.0.0.1:1")
     for key in ("ORBI_LICENSE_KEY", "ORBI_LICENSE_ORIGIN"):

@@ -209,13 +209,9 @@ func legacyKernelVersion(directory string) (value *legacyKernel, exists bool) {
 	return &legacyKernel{Major: match[1], Version: match[0]}, true
 }
 
-func kernelMismatch(environmentVersion, requestedVersion, profile string) error {
-	if profile == "" {
-		profile = "<profile>"
-	}
+func kernelMismatch(environmentVersion, requestedVersion string) error {
 	return errors.New("ENV_KERNEL_MISMATCH: environment kernel " + environmentVersion +
-		", requested kernel " + requestedVersion + ". Run \"orbi upgrade " + profile +
-		" --kernel " + requestedVersion + "\" before launching.")
+		", requested kernel " + requestedVersion + ". Use a new profile for a different kernel major.")
 }
 
 func validHexLower(value string, size int) bool {

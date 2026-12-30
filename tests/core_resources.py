@@ -1,4 +1,4 @@
-"""Opt-in Unix integration test: slow loopback transfers, real SDKs, synthetic payloads."""
+"""Opt-in integration test: slow loopback transfers, real SDKs, synthetic payloads."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
@@ -16,7 +16,7 @@ from threading import Thread
 import time
 import zipfile
 
-from core_lifecycle import ROOT, BIN, CHILD, wait_for
+from core_lifecycle import ROOT, EXE, CHILD, IPC_FILE, SUFFIX, TEMP_ROOT, wait_for
 from orbibrowser import _core
 from orbibrowser._host import HOST
 
@@ -84,7 +84,7 @@ class Mirror(BaseHTTPRequestHandler):
 def check(root, base):
     for key in ("ORBI_LICENSE_KEY", "ORBI_LICENSE_ORIGIN"):
         os.environ.pop(key, None)
-    os.environ.update(ORBI_CORE_PATH=str(BIN / "orbi-core"), ORBI_CORE_HOME=str(root / "ipc"),
+    os.environ.update(ORBI_CORE_PATH=str(EXE), ORBI_CORE_HOME=str(root / "ipc"),
                       ORBI_FONT_BASE_URL=base, ORBI_FONT_ROOT=str(root / "fonts"),
                       ORBI_EXECUTABLE_PATH=str(CHILD), ORBI_PREFETCH_FONTS="0",
                       PYTHONPATH=str(ROOT/"python"))
@@ -98,12 +98,12 @@ func main() {
   fmt.Println("ok")
 }
 ''')
-    subprocess.run(["go", "build", "-o", root/"client", go], cwd=ROOT/"go", check=True)
+    subprocess.run(["go", "build", "-o", root/("client"+SUFFIX), go], cwd=ROOT/"go", check=True)
     commands = [
         [sys.executable, "-B", "-c", 'from orbibrowser import launch; launch(platform="android").close(); print("ok")'],
         ["node", "--input-type=module", "-e",
          'import {launch} from "orbibrowser"; await (await launch({platform:"android"})).close(); console.log("ok")'],
-        [root/"client"],
+        [root/("client"+SUFFIX)],
     ]
 
     def invoke(cmd):
@@ -144,18 +144,19 @@ func main() {
     manifest.write_text(json.dumps({"version": 1, "releases": [dict(item, channel="stable")]}))
     env = dict(os.environ, ORBI_RELEASE_MANIFEST=str(manifest), ORBI_CACHE_ROOT=params["root"])
     env.pop("ORBI_EXECUTABLE_PATH", None)
-    cmd = ["node", "dist/cli/index.js", "prefetch", "--platform", "android"]
+    cmd = ["node", "--input-type=module","-e", """import {coreCall} from './dist/typescript/core.js';
+       console.log(JSON.stringify(await coreCall('runtime.kernel',JSON.parse(process.argv[1]))))""", json.dumps(params)]
     run = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=20)
     assert run.returncode == 0, run.stderr
-    assert json.loads(run.stdout) == {"version":item["version"], "platform":"android"}
+    assert json.loads(run.stdout) == str(exe)
     assert Mirror.counts["/kernel.zip"] == 3 and Mirror.counts["/fonts/android/objects/"+digest] == 1
     print(text, end="", flush=True)
     print("Kernel: failed digest discarded, range resume verified, warm cache reused", flush=True)
-    wait_for(lambda: not (root/"ipc/core.sock").exists(), 45)
+    wait_for(lambda: not (root/"ipc"/IPC_FILE).exists(), 45)
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="res-", dir="/tmp") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Mirror) as http:
+    with tempfile.TemporaryDirectory(prefix="res-", dir=TEMP_ROOT) as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Mirror) as http:
         Thread(target=http.serve_forever, daemon=True).start()
         try:
             check(Path(tmp), f"http://127.0.0.1:{http.server_port}")
