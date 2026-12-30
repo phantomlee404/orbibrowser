@@ -55,19 +55,50 @@ function proxyConfig(runtime: RuntimeOptions) {
   return `${config}\nproxy-basic\nproxy-user = ${JSON.stringify(`${username}:${password}`)}`
 }
 
-function probe(config: string) {
+const probeEndpoints = [
+  { url: 'https://cloudflare.com/cdn-cgi/trace', kind: 'trace' },
+  { url: 'https://ifconfig.me/ip', kind: 'plain' },
+  { url: 'https://api.ipify.org/', kind: 'plain' },
+] as const
+
+export function parseProbeResponse(kind: string, body: string) {
+  let value = body.trim()
+  if (kind === 'trace') {
+    const match = /^ip=(.+)$/m.exec(value)
+    if (!match) return undefined
+    value = match[1].trim()
+  } else if (kind === 'ipip') {
+    const match = /\b(?:\d{1,3}\.){3}\d{1,3}\b/.exec(value)
+    if (!match) return undefined
+    value = match[0]
+  }
+  return isIP(value) && !value.includes('%') ? value : undefined
+}
+
+function probeOnce(config: string, endpoint: typeof probeEndpoints[number]) {
   return new Promise<string>((resolve, reject) => {
     const fail = () => reject(Error('PROXY_EXIT_UNAVAILABLE'))
     const child = execFile(curl, ['-q', '--silent', '--fail', '--proto', '=https',
-      '--max-time', '8', '--max-filesize', '4096', '--noproxy', '', '--config', '-',
-      '--write-out', '%{http_code}', 'https://api.ipify.org/'],
-    { timeout: 9000, windowsHide: true, maxBuffer: 4099 }, (error, output) => {
-      const ip = output?.slice(0, -3).trim()
-      if (error || !output.endsWith('200') || !isIP(ip) || ip.includes('%')) return fail()
+      '--max-time', '5', '--max-filesize', '4096', '--noproxy', '', '--config', '-',
+      '--write-out', '%{http_code}', endpoint.url],
+    { timeout: 6000, windowsHide: true, maxBuffer: 4099 }, (error, output) => {
+      const ip = parseProbeResponse(endpoint.kind, output?.slice(0, -3) ?? '')
+      if (error || !output.endsWith('200') || !ip) return fail()
       resolve(ip)
     })
     child.stdin?.on('error', fail).end(config + '\n')
   })
+}
+
+async function probe(config: string) {
+  for (const endpoint of probeEndpoints) {
+    try {
+      return await probeOnce(config, endpoint)
+    } catch {
+      // Try the next public exit service through the same proxy.
+    }
+  }
+  throw Error('PROXY_EXIT_UNAVAILABLE')
 }
 
 export function cityFields(record: CityRecord | null) {
@@ -160,7 +191,7 @@ export async function prepareLaunch(options: unknown = {}): Promise<PreparedLaun
   const proxy = runtime.proxy || geoip ? proxyConfig(runtime) : undefined
   const authorize = await licenseOptions(licenseKey ?? process.env.ORBI_LICENSE_KEY, licenseRoute, proxy)
   const observation: Observation = {}
-  if (proxy && (geoip || (stableOptions.webrtc ?? 'custom') === 'custom')) {
+  if (proxy && (geoip || (stableOptions.webrtc === 'custom' && runtime.webrtcIp !== undefined))) {
     if (geoip) stage('GeoIP: checking proxy exit')
     observation.exitIp = await probe(proxy)
     if (geoip) Object.assign(observation, await coreCall('runtime.geoip', {

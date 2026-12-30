@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cityFields, prepareLaunch, probeAddress } from '../dist/typescript/prepare.js'
+import { cityFields, parseProbeResponse, prepareLaunch, probeAddress } from '../dist/typescript/prepare.js'
 
 const python = (script, data) => JSON.parse(execFileSync(process.env.PYTHON ?? 'python3', ['-B', '-c', `
 import json, sys
@@ -75,7 +75,7 @@ test('Basic proxy credentials require a complete pair on a single HTTP(S) server
   assert.deepEqual(python('prepare_launch(**item)', [...valid, ...invalid]), [...prepared, ...invalid.map(() => null)])
 })
 
-test('one fixed proxy CONNECT; geoip false still checks the WebRTC exit and fails closed', async () => {
+test('exit probing skips disabled WebRTC, falls back native for custom without GeoIP, and tries all public endpoints', async () => {
   const server = createServer()
   const targets = []
   server.on('connect', (req, socket) => {
@@ -86,8 +86,17 @@ test('one fixed proxy CONNECT; geoip false still checks the WebRTC exit and fail
   await once(server, 'listening')
   try {
     const proxy = `http://127.0.0.1:${server.address().port}`
-    await assert.rejects(prepareLaunch({ proxy, geoip: false }), /PROXY_EXIT_UNAVAILABLE/)
-    assert.deepEqual(targets, ['api.ipify.org:443'])
+    for (const options of [{ proxy, geoip: false }, { proxy, geoip: false, webrtc: 'disabled' },
+      { proxy, geoip: false, webrtc: 'custom' }]) {
+      const prepared = await prepareLaunch(options)
+      assert.deepEqual(prepared.request.observation, {})
+    }
+    assert.deepEqual(targets, [])
+    await assert.rejects(prepareLaunch({ proxy, geoip: true, webrtc: 'disabled' }), /PROXY_EXIT_UNAVAILABLE/)
+    const endpoints = ['cloudflare.com:443', 'ifconfig.me:443', 'api.ipify.org:443']
+    assert.deepEqual(targets, endpoints)
+    await assert.rejects(prepareLaunch({ proxy, geoip: false, webrtc: 'custom', webrtcIp: '192.0.2.9' }), /PROXY_EXIT_UNAVAILABLE/)
+    assert.deepEqual(targets, [...endpoints, ...endpoints])
   } finally {
     server.close()
   }
@@ -105,4 +114,21 @@ test('GeoLite country, timezone and radius agree; registered country and partial
   for (const value of invalid) assert.throws(() => cityFields(value))
   assert.deepEqual(python('city_fields(item)', [...valid, ...invalid]),
     [...results, ...invalid.map(() => null)])
+})
+
+test('exit endpoint response formats agree across adapters', () => {
+  const cases = [
+    ['ipip', '当前 IP：8.8.8.8 来自于：示例'],
+    ['plain', ' 2606:4700:4700::1111\n'],
+    ['trace', 'fl=1\nh=cloudflare.com\nip=8.8.8.8\nts=1\n'],
+    ['plain', 'not-an-ip'],
+  ]
+  const results = cases.map(([kind, body]) => parseProbeResponse(kind, body) ?? null)
+  assert.deepEqual(results, ['8.8.8.8', '2606:4700:4700::1111', '8.8.8.8', null])
+  const py = JSON.parse(execFileSync(process.env.PYTHON ?? 'python3', ['-B', '-c', `
+import json, sys
+from orbibrowser._prepare import _parse_probe_response
+print(json.dumps([_parse_probe_response(kind, body) for kind, body in json.load(sys.stdin)]))
+`], { cwd: fileURLToPath(new URL('../python/', import.meta.url)), input: JSON.stringify(cases) }))
+  assert.deepEqual(py, results)
 })

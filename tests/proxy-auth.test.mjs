@@ -49,13 +49,13 @@ test('both SDKs use proxy credentials for exit and grant CONNECT without disclos
     socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n')
   })
   const proxy = await listen(t, server)
-  await assert.rejects(prepareLaunch({ proxy }), /PROXY_EXIT_UNAVAILABLE/)
+  await assert.rejects(prepareLaunch({ proxy, webrtc: 'custom', webrtcIp: '192.0.2.9' }), /PROXY_EXIT_UNAVAILABLE/)
   const p = await prepareLaunch({ proxy, webrtc: 'disabled', licenseRoute: 'proxy' })
   await assert.rejects(p.authorize('a'.repeat(64), '152.0.7977.82.1', p.request), /LICENSE_UNAVAILABLE/)
   await python(`
 from orbibrowser._prepare import prepare_launch
 try:
-    prepare_launch(proxy=proxy)
+    prepare_launch(proxy=proxy, webrtc="custom", webrtc_ip="192.0.2.9")
 except RuntimeError as error:
     assert str(error) == "PROXY_EXIT_UNAVAILABLE"
 else:
@@ -68,7 +68,8 @@ except ValueError as error:
 else:
     raise AssertionError("unexpected grant")
 `, server.address().port)
-  const pair = [['api.ipify.org:443', true, true], ['license.example:443', true, true]]
+  const endpoints = ['cloudflare.com:443', 'ifconfig.me:443', 'api.ipify.org:443']
+  const pair = [...endpoints.map(host => [host, true, true]), ['license.example:443', true, true]]
   assert.deepEqual(requests, [...pair, ...pair])
 })
 

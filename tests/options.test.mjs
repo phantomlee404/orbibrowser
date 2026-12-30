@@ -14,8 +14,8 @@ const cases = [
   { request: { stableOptions: { webrtc: 'custom', timezone: 'Europe/Berlin' },
     runtime: { webrtcIp: '192.0.2.9', geoip: false,
       geolocation: { latitude: 52.5, longitude: 13.4, accuracy: 0 } } }, sdk: {} }],
-  [{ geolocation: { latitude: 0, longitude: 0 }, webrtcIp: '2001:db8::1' },
-  { request: { stableOptions: {}, runtime: {
+  [{ webrtc: 'custom', geolocation: { latitude: 0, longitude: 0 }, webrtcIp: '2001:db8::1' },
+  { request: { stableOptions: { webrtc: 'custom' }, runtime: {
     geolocation: { latitude: 0, longitude: 0 }, webrtcIp: '2001:db8::1' } }, sdk: {} }],
   [{ webrtc: 'default', geolocation: { latitude: -90, longitude: 180, accuracy: 40075000 } },
   { request: { stableOptions: { webrtc: 'default' },
@@ -50,6 +50,7 @@ const invalid = [
   { storageQuota: 0 }, { storageQuota: 10240 },
   { webrtc: false }, { webrtc: 'Custom' }, { webrtc: { mode: 'custom' } },
   { webrtcIp: '192.0.2.9', webrtc: 'default' }, { webrtc: 'disabled', webrtcIp: '192.0.2.9' },
+  { webrtcIp: '192.0.2.9' },
   ...[null, [], {}, { longitude: 1 }, { latitude: 0 }, { latitude: 0, longitude: true },
     { latitude: '1', longitude: 1 }, { latitude: -90.01, longitude: 1 },
     { latitude: 0, longitude: 180.01 }, { latitude: 1, longitude: 2, accuracy: -1 },

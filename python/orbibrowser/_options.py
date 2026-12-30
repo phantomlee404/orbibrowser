@@ -117,6 +117,6 @@ def normalize_options(**options):
         dest = sdk if section == "sdk" else request[section]
         dest[key] = value
     mode = request["stableOptions"].get("webrtc")
-    if mode not in (None, "custom") and "webrtcIp" in request["runtime"]:
+    if mode != "custom" and "webrtcIp" in request["runtime"]:
         raise ValueError("webrtc_ip requires custom WebRTC mode")
     return {"request": request, "sdk": sdk}

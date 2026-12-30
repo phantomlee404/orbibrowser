@@ -48,7 +48,7 @@ Set these and `platform` when creating a [named profile](profiles.md). When reop
 | `media_devices` | `mediaDevices` | Object: optional camera, microphone and speaker counts, each an integer from 0 to 64. |
 | `locale` | `locale` | Language tag, e.g. `en-US`. |
 | `timezone` | `timezone` | Time zone ID, e.g. `Europe/Berlin`. |
-| `webrtc` | `webrtc` | `default`, `custom` or `disabled`. An explicit address requires `custom`. |
+| `webrtc` | `webrtc` | `disabled` (default, always disabled even with `geoip`), `default` (native) or `custom` (use the GeoIP exit address when `geoip` is true, otherwise native; an explicit address requires `custom`). |
 | `noise` | `noise` | Boolean: browser noise setting for this profile. |
 | `sapi_voices` | `sapiVoices` | Boolean: use the browser's SAPI voice setting. |
 

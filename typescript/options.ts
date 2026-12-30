@@ -103,7 +103,7 @@ export function normalizeOptions(options: unknown = {}) {
     Object.assign(dest, { [name]: value })
   }
   const { webrtc } = request.stableOptions
-  if (webrtc && webrtc !== 'custom' && Object.hasOwn(request.runtime, 'webrtcIp')) {
+  if (webrtc !== 'custom' && Object.hasOwn(request.runtime, 'webrtcIp')) {
     throw new TypeError('webrtcIp requires custom WebRTC mode')
   }
   return { request, sdk }

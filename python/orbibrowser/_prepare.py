@@ -63,19 +63,48 @@ def _proxy_config(runtime):
     return f"{config}\nproxy-basic\nproxy-user = {login}"
 
 
-def _probe(config):
+_PROBE_ENDPOINTS = (
+    ("https://cloudflare.com/cdn-cgi/trace", "trace"),
+    ("https://ifconfig.me/ip", "plain"),
+    ("https://api.ipify.org/", "plain"),
+)
+
+
+def _parse_probe_response(kind, body):
+    value = body.strip()
+    if kind == "trace":
+        match = re.search(r"^ip=(.+)$", value, re.M)
+        if not match:
+            return None
+        value = match.group(1).strip()
+    elif kind == "ipip":
+        match = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", value)
+        if not match:
+            return None
+        value = match.group(0)
     try:
-        output = subprocess.check_output([
-            CURL, "-q", "--silent", "--fail", "--proto", "=https", "--max-time", "8",
-            "--max-filesize", "4096", "--noproxy", "", "--config", "-",
-            "--write-out", "%{http_code}", "https://api.ipify.org/",
-        ], input=(config + "\n").encode(), timeout=9, creationflags=FLAGS,
-            stderr=subprocess.DEVNULL)
-        if len(output) > 4099 or not output.endswith(b"200") or b"%" in output:
-            raise ValueError
-        return str(ip_address(output[:-3].strip().decode("ascii")))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise RuntimeError("PROXY_EXIT_UNAVAILABLE") from None
+        return str(ip_address(value))
+    except ValueError:
+        return None
+
+
+def _probe(config):
+    for url, kind in _PROBE_ENDPOINTS:
+        try:
+            output = subprocess.check_output([
+                CURL, "-q", "--silent", "--fail", "--proto", "=https", "--max-time", "5",
+                "--max-filesize", "4096", "--noproxy", "", "--config", "-",
+                "--write-out", "%{http_code}", url,
+            ], input=(config + "\n").encode(), timeout=6, creationflags=FLAGS,
+                stderr=subprocess.DEVNULL)
+            if len(output) > 4099 or not output.endswith(b"200") or b"%" in output:
+                continue
+            ip = _parse_probe_response(kind, output[:-3].decode("utf-8", errors="replace"))
+            if ip:
+                return ip
+        except (OSError, ValueError, UnicodeDecodeError, subprocess.SubprocessError):
+            continue
+    raise RuntimeError("PROXY_EXIT_UNAVAILABLE") from None
 
 
 def city_fields(record):
@@ -181,7 +210,7 @@ def prepare_launch(**options):
     proxy = _proxy_config(runtime) if runtime.get("proxy") or geoip else None
     authorize = license_options(key, route, proxy)
     observation = request["observation"] = {}
-    if proxy and (geoip or request["stableOptions"].get("webrtc", "custom") == "custom"):
+    if proxy and (geoip or (request["stableOptions"].get("webrtc") == "custom" and "webrtcIp" in runtime)):
         if geoip:
             from ._progress import stage
             stage("GeoIP: checking proxy exit")
