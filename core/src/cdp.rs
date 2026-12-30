@@ -83,7 +83,15 @@ async fn check(dir: &Path, pid: u32, detached: bool) -> Result<Endpoint> {
     let mut endpoint = parse(&data, pid)?;
     if detached {
         let raw = profile::small(&dir.join(".orbi-session"), 1024)?;
-        let record: Value = serde_json::from_str(&raw).map_err(|_| "INVALID_CDP_SESSION")?;
+        // A fresh browser may still be writing its session. Never wait on
+        // malformed metadata or retry an existing profile during reconnect.
+        let record: Value = serde_json::from_str(&raw).map_err(|error| {
+            if pid != 0 && error.is_eof() {
+                "PORT_FILE_INCOMPLETE"
+            } else {
+                "INVALID_CDP_SESSION"
+            }
+        })?;
         if record["profileId"].as_str() != dir.file_name().and_then(|s| s.to_str()) {
             return Err("INVALID_CDP_SESSION".into());
         }
@@ -148,26 +156,35 @@ async fn send(
     Err("BROWSER_DISCONNECTED".into())
 }
 impl Endpoint {
-    pub async fn control(&self, close: bool, urls: &[String]) -> Result<()> {
-        timeout(Duration::from_secs(6), async {
-            let socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, self.port))
-                .await
-                .map_err(err)?;
-            let config = WebSocketConfig::default().max_message_size(Some(1024 * 1024));
-            let (mut ws, _) = tokio_tungstenite::client_async_with_config(
-                &self.ws_endpoint,
-                socket,
-                Some(config),
-            )
+    async fn verified_socket(&self) -> Result<WebSocketStream<TcpStream>> {
+        let socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, self.port))
             .await
             .map_err(err)?;
-            let info = send(&mut ws, 1, "SystemInfo.getProcessInfo", json!({})).await?;
-            if !info["processInfo"].as_array().is_some_and(|ps| {
-                ps.iter()
-                    .any(|p| p["type"] == "browser" && p["id"] == self.pid)
-            }) {
-                return Err("PROCESS_MISMATCH".into());
-            }
+        let config = WebSocketConfig::default().max_message_size(Some(1024 * 1024));
+        let (mut ws, _) =
+            tokio_tungstenite::client_async_with_config(&self.ws_endpoint, socket, Some(config))
+                .await
+                .map_err(err)?;
+        let info = send(&mut ws, 1, "SystemInfo.getProcessInfo", json!({})).await?;
+        if !info["processInfo"].as_array().is_some_and(|ps| {
+            ps.iter()
+                .any(|p| p["type"] == "browser" && p["id"] == self.pid)
+        }) {
+            return Err("PROCESS_MISMATCH".into());
+        }
+        Ok(ws)
+    }
+    pub async fn targets(&self) -> Result<Vec<Value>> {
+        let mut ws = self.verified_socket().await?;
+        let reply = send(&mut ws, 2, "Target.getTargets", json!({})).await?;
+        Ok(reply["targetInfos"]
+            .as_array()
+            .ok_or("INVALID_CDP_RESPONSE")?
+            .clone())
+    }
+    pub async fn control(&self, close: bool, urls: &[String]) -> Result<()> {
+        timeout(Duration::from_secs(6), async {
+            let mut ws = self.verified_socket().await?;
             if close {
                 send(&mut ws, 2, "Browser.close", json!({})).await?;
                 while let Some(Ok(frame)) = ws.next().await {

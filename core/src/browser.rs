@@ -63,6 +63,7 @@ fn prepare(args: &Launch, dir: &Path, id: &str, secret: &str) -> Result<Command>
             format!("{id}{secret}{}", std::process::id()),
         )
         .env_remove("ORBI_LICENSE_KEY")
+        .env_remove("ORBI_SERVER_TOKEN")
         .arg(if args.authorized {
             "--orbi-launch-handle=sdk-auth"
         } else {
@@ -152,7 +153,7 @@ impl LaunchWindow {
 }
 
 async fn wait_for_browser(
-    peer: &mut Peer,
+    peer: &mut gateway::Client,
     listener: &mut Listener,
     child: &mut Child,
 ) -> Result<Peer> {
@@ -165,7 +166,7 @@ async fn wait_for_browser(
 }
 
 async fn exchange(
-    peer: &mut Peer,
+    peer: &mut gateway::Client,
     mut pipe: Peer,
     secret: &str,
     pid: u32,
@@ -262,7 +263,7 @@ async fn clean(temp: Option<profile::Temp>) -> Result<()> {
     Ok(())
 }
 pub async fn launch(
-    peer: &mut Peer,
+    peer: &mut gateway::Client,
     root: &Path,
     id: u64,
     p: &Value,
@@ -310,6 +311,7 @@ pub async fn launch(
         }
     };
     let pid = child.id().expect("spawned child");
+    let mut cancelled = None;
     let startup = tokio::select! { _=shutdown.changed()=>Err("CORE_RESTARTING".to_string()), r=async {
         if let Some(t) = temp.as_mut() {
             t.started(pid)?;
@@ -343,20 +345,24 @@ pub async fn launch(
             _ = child.wait() => return Err("BROWSER_DISCONNECTED".to_owned()),
             ep = cdp::ready(&dir, pid, detached, &opts.startup_urls) => ep?,
         };
-        write(peer, json!({"id":id,"result":endpoint})).await?;
+        let (public,cancel)=gateway::register(&endpoint,detached,None);
+        cancelled=Some(cancel);
+        write(peer, json!({"id":id,"result":public})).await?;
         Ok::<(), String>(())
     }=>r };
     drop(permit);
     if startup.is_ok() && detached {
-        // No kill-on-drop. Reap while Core is alive; an idle Core may exit.
+        // No kill-on-drop. Keep the route alive until this child exits.
         tokio::spawn(async move {
             let _ = child.wait().await;
+            gateway::unregister(pid);
         });
         return Ok(());
     }
     let mut exit = false;
     let mut close_id = 0;
     if startup.is_ok() {
+        let mut cancel = cancelled.unwrap();
         loop {
             tokio::select! {
                 _ = child.wait() => {
@@ -364,6 +370,7 @@ pub async fn launch(
                     break;
                 }
                 _ = shutdown.changed() => break,
+                _ = cancel.changed() => { exit=true; break; },
                 req = read(peer) => {
                     let Ok(msg) = req else { break };
                     let Some(mid) = msg["id"].as_u64().filter(|n| *n > 0) else { break };
@@ -382,6 +389,7 @@ pub async fn launch(
             }
         }
     }
+    gateway::unregister(pid);
     stop(&mut child, life).await?;
     // On a failed publication, only adopt a valid kernel marker inside
     // the exact directory that this invocation created, after child exit.

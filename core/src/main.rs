@@ -1,5 +1,7 @@
 mod browser;
 mod cdp;
+mod cli;
+mod gateway;
 mod ipc;
 mod platform;
 mod profile;
@@ -61,25 +63,17 @@ fn home() -> Result<PathBuf> {
 }
 #[tokio::main(worker_threads = 4)]
 async fn main() {
-    let args: Vec<_> = std::env::args().collect();
-    if args.len() == 2 && args[1] == "--version" {
-        println!("orbi-core {} protocol 1", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-    if args.len() != 2 || !matches!(args[1].as_str(), "serve" | "serve-selected") {
-        eprintln!("Usage: orbi-core serve | --version");
-        std::process::exit(2)
-    }
-    if let Err(code) = run().await {
-        eprintln!("{code}");
-        std::process::exit(1)
-    }
-}
-async fn run() -> Result<()> {
     #[cfg(unix)]
     unsafe {
         libc::umask(0o077);
     }
+    let args: Vec<_> = std::env::args().collect();
+    if let Err(code) = cli::execute(&args[1..]).await {
+        eprintln!("{code}");
+        std::process::exit(1)
+    }
+}
+async fn run(managed: bool, args: &[String]) -> Result<()> {
     let dir = home()?;
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -87,32 +81,12 @@ async fn run() -> Result<()> {
         .truncate(false)
         .open(dir.join("core.lock"))
         .map_err(err)?;
-    let selected = std::env::args().nth(1).as_deref() == Some("serve-selected");
-    // Serialize bootstrap handoff even when many SDKs miss the socket.
-    let startup = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join("bootstrap.lock"))
-        .map_err(err)?;
-    if selected {
-        lock.lock().map_err(err)?
-    } else {
-        match startup.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => return Ok(()),
-            Err(_) => return Err("CORE_LOCK_FAILED".into()),
-        }
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => return Ok(()),
-            Err(_) => return Err("CORE_LOCK_FAILED".into()),
-        }
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) if managed => return Ok(()),
+        Err(_) => return Err("CORE_ALREADY_RUNNING".into()),
     }
-    if resources::update::redirect(&dir, selected, &lock)? {
-        return Ok(());
-    }
-    drop(startup);
+    let tcp = gateway::bind(managed, args).await?;
     // Only revisit the journals left by the preceding Core. Never race
     // with creation or cleanup of a new client's directory.
     let mut pending = profile::recover(&dir);
@@ -127,7 +101,7 @@ async fn run() -> Result<()> {
             }
         });
     }
-    ipc::serve(&dir).await
+    ipc::serve(&dir, tcp).await
 }
 #[cfg(test)]
 mod tests {

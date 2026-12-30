@@ -1,5 +1,4 @@
-//! The SDK-pinned executable is the bootstrap. Only a signed stable index
-//! may select a different executable. Never replace the running image.
+//! Background checks only cache signed metadata. Activation is always explicit.
 use super::*;
 use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;
@@ -31,12 +30,9 @@ fn mode() -> String {
     if KEY.is_none() || std::env::var_os("ORBI_CORE_PATH").is_some() {
         return "external".into();
     }
-    if std::env::var_os("ORBI_CORE_VERSION").is_some() {
-        return "pinned".into();
-    }
-    std::env::var("ORBI_CORE_UPDATE_MODE").unwrap_or("auto".into())
+    "notify".into()
 }
-fn host() -> String {
+pub fn host() -> String {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
         "windows" => "win32",
@@ -202,7 +198,12 @@ impl State {
     }
 }
 fn path(dir: &Path, v: &str, a: &Asset) -> PathBuf {
-    dir.join("versions").join(v).join(&a.sha256).join(name())
+    dir.join("staged").join(format!(
+        "{}-{}{}",
+        v,
+        a.sha256,
+        std::env::consts::EXE_SUFFIX
+    ))
 }
 fn valid(f: &Path, a: &Asset) -> bool {
     f.metadata().is_ok_and(|m| m.len() == a.bytes) && digest(f).is_ok_and(|d| d == a.sha256)
@@ -253,16 +254,20 @@ fn install(dir: &Path, v: &str, a: &Asset) -> Result<()> {
         std::thread::sleep(Duration::from_millis(10));
     }
     let out = child.wait_with_output().map_err(err)?;
-    if !out.status.success()
-        || String::from_utf8_lossy(&out.stdout).trim() != format!("orbi-core {v} protocol 1")
-    {
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != format!("Orbi {v}") {
         return Err("INCOMPATIBLE_CORE".into());
     }
     Ok(())
 }
 pub fn status(dir: &Path) -> Value {
     let s = State::read(dir).unwrap_or_default();
-    json!({"mode":mode(),"pending":s.pending,"previous":s.previous,"nextCheck":s.next,"failures":s.failures})
+    let latest = s
+        .verified()
+        .ok()
+        .flatten()
+        .filter(|idx| idx.expires > now() && version(&idx.latest).ok() > version(CURRENT).ok())
+        .map(|idx| idx.latest);
+    json!({"mode":mode(),"latest":latest,"previous":s.previous,"nextCheck":s.next,"failures":s.failures})
 }
 fn check(dir: &Path, action: &str, requested: Option<&str>) -> Result<Value> {
     let mut s = State::read(dir)?;
@@ -297,31 +302,27 @@ fn check(dir: &Path, action: &str, requested: Option<&str>) -> Result<Value> {
             && (matches!(action, "install" | "rollback")
                 || version(v)? > version(CURRENT)?
                 || idx.revoked.iter().any(|x| x == CURRENT));
-        if action != "check-update" && change {
+        if matches!(action, "rollback" | "update") && change {
             install(dir, v, asset)?;
-            if action == "auto" {
-                s.pending = Some(v.into());
-            }
         }
         Ok(json!({"current":CURRENT,"target":v,"change":change,"sequence":idx.sequence}))
     })();
-    if action != "check-update" {
-        if result.is_ok() {
-            s.failures = 0;
-            s.next = now() + DAY
+    {
+        s.next = now() + DAY;
+        s.failures = if result.is_ok() {
+            0
         } else {
-            s.next = now() + (900u64 << s.failures.min(5)).min(21600);
-            s.failures = s.failures.saturating_add(1)
-        }
+            s.failures.saturating_add(1)
+        };
     }
     s.save(dir)?;
     result
 }
 pub async fn request(dir: PathBuf, action: String, target: Option<String>) -> Result<Value> {
-    if !matches!(mode().as_str(), "auto" | "manual")
+    if !matches!(mode().as_str(), "notify")
         || !matches!(
             action.as_str(),
-            "check-update" | "auto" | "update" | "install" | "rollback"
+            "check-update" | "auto" | "update" | "rollback"
         )
     {
         return Err("CORE_UPDATE_DISABLED".into());
@@ -337,7 +338,7 @@ pub async fn request(dir: PathBuf, action: String, target: Option<String>) -> Re
     .map_err(err)?
 }
 pub fn tick(dir: &Path) {
-    if mode() == "auto" && !busy() && State::read(dir).is_ok_and(|s| s.due(now())) {
+    if mode() == "notify" && !busy() && State::read(dir).is_ok_and(|s| s.due(now())) {
         tokio::spawn(request(dir.to_owned(), "auto".into(), None));
     }
 }
@@ -354,106 +355,72 @@ pub fn activate(dir: &Path, v: &str, seq: u64) -> Result<()> {
     {
         return Err("REVIEW_AGAIN".into());
     }
-    s.pending = Some(v.into());
-    s.save(dir)
-}
-
-// Called only by the process holding core.lock. A candidate commits its
-// version after IPC bind. An interrupted trial reverts on the next boot.
-pub fn redirect(dir: &Path, selected: bool, lock: &fs::File) -> Result<bool> {
-    if mode() == "external" {
-        return Ok(false);
+    let target = cli::installed()?;
+    if target.canonicalize().map_err(err)?
+        != std::env::current_exe()
+            .map_err(err)?
+            .canonicalize()
+            .map_err(err)?
+    {
+        return Err("NOT_MANAGED_INSTALL".into());
     }
-    if !matches!(mode().as_str(), "auto" | "manual" | "pinned") {
-        return Err("INVALID_UPDATE_MODE".into());
+    let parent = target.parent().unwrap();
+    profile::private(parent, false)?;
+    let _guard = guard(&parent.join(".guard"))?;
+    let stage = Stage::new(parent)?;
+    let old = stage.0.join("old");
+    let previous = parent.join(format!("orbi.previous{}", std::env::consts::EXE_SUFFIX));
+    let next = stage.0.join(target.file_name().unwrap());
+    let candidate = path(dir, v, idx.asset(v)?);
+    fs::copy(&candidate, &next).map_err(err)?;
+    if !valid(&next, idx.asset(v)?) {
+        return Err(BAD.into());
     }
-    let mut s = State::read(dir)?;
-    let index = s.verified()?;
-    let pinned = mode() == "pinned";
-    let pin = std::env::var("ORBI_CORE_VERSION").unwrap_or(CURRENT.into());
-    if selected {
-        if s.trial.as_deref() != Some(CURRENT) {
-            return Err(BAD.into());
+    #[cfg(unix)]
+    fs::copy(&target, &old).map_err(err)?;
+    #[cfg(windows)]
+    fs::rename(&target, &old).map_err(err)?;
+    if let Err(e) = fs::rename(&next, &target) {
+        #[cfg(windows)]
+        fs::rename(&old, &target).map_err(err)?;
+        return Err(err(e));
+    }
+    let receipt = parent.join("orbi.sha256");
+    let commit = (|| {
+        if !valid(&target, idx.asset(v)?) {
+            return Err(BAD.to_string());
         }
-        return Ok(false);
-    }
-    if s.trial.take().is_some() {
+        let marker = stage.0.join("receipt");
+        fs::write(&marker, &idx.asset(v)?.sha256).map_err(err)?;
+        fs::rename(&marker, &receipt).map_err(err)?;
+        s.previous = Some(CURRENT.into());
+        s.active = Some(v.into());
         s.pending = None;
-        s.save(dir)?
-    }
-    let Some(idx) = index else {
-        if pinned && pin != CURRENT {
-            return Err("CORE_NOT_INSTALLED".into());
-        }
-        return Ok(false);
-    };
-    let revoked = |v: &str| idx.revoked.iter().any(|x| x == v);
-    let mut choices = Vec::new();
-    if pinned {
-        choices.push(pin)
-    } else {
-        if idx.expires > now() {
-            choices.extend(s.pending.clone())
-        }
-        choices.extend(s.active.clone());
-        choices.extend(s.previous.clone());
-        choices.push(CURRENT.into());
-    }
-    let mut seen = std::collections::HashSet::new();
-    for v in choices {
-        if !seen.insert(v.clone()) {
-            continue;
-        }
-        if revoked(&v) {
-            continue;
-        }
-        if v == CURRENT {
-            return Ok(false);
-        }
-        let Ok(a) = idx.asset(&v) else { continue };
-        let exe = path(dir, &v, a);
-        if !valid(&exe, a) {
-            continue;
-        }
-        s.trial = Some(v);
-        s.save(dir)?;
-        if let Ok(mut child) = Command::new(exe).arg("serve-selected").spawn() {
-            lock.unlock().map_err(err)?;
-            let start = std::time::Instant::now();
-            loop {
-                if child.try_wait().map_err(err)?.is_some() {
-                    lock.lock().map_err(err)?;
-                    break;
-                }
-                if State::read(dir)?.trial.is_none() {
-                    return Ok(true);
-                }
-                if start.elapsed() > Duration::from_secs(3) {
-                    // Never terminate a candidate that may already own tasks.
-                    return Err("CORE_SWITCH_UNCONFIRMED".into());
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
         s.trial = None;
-        s.pending = None;
-        s.save(dir)?;
+        s.save(dir)
+    })();
+    if commit.is_err() {
+        fs::rename(&old, &target).map_err(err)?;
+        let marker = stage.0.join("restore");
+        fs::write(&marker, digest(&target)?).map_err(err)?;
+        fs::rename(marker, receipt).map_err(err)?;
+    } else {
+        let _ = fs::rename(&old, &previous);
+        let _ = fs::remove_file(candidate);
     }
-    Err("NO_COMPATIBLE_CORE".into())
+    commit
 }
 pub fn ready(dir: &Path) -> Result<()> {
     if mode() == "external" {
         return Ok(());
     }
-    let mut s = State::read(dir)?;
-    s.trial = None;
-    if mode() != "pinned" {
-        if s.active.as_deref() != Some(CURRENT) {
-            s.previous = s.active.replace(CURRENT.into());
-        }
-        s.pending = None;
+    let s = State::read(dir)?;
+    if s.verified()?
+        .is_some_and(|i| i.revoked.iter().any(|v| v == CURRENT))
+    {
+        return Err("CORE_REVOKED".into());
     }
-    s.save(dir)
+    Ok(())
 }
 #[cfg(test)]
 mod tests {

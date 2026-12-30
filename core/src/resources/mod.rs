@@ -72,7 +72,7 @@ fn prefetch(p: &Value) {
 pub async fn request(
     method: &str,
     args: &Value,
-    peer: &mut platform::Peer,
+    peer: &mut gateway::Client,
     id: u64,
 ) -> Result<Value> {
     let key = Sha256::digest(serde_json::to_vec(&(method, args)).map_err(err)?).into();
@@ -412,6 +412,8 @@ impl Download<'_> {
         #[cfg(unix)]
         let curl = "/usr/bin/curl";
         let mut cmd = Command::new(curl);
+        cmd.env_remove("ORBI_SERVER_TOKEN")
+            .env_remove("ORBI_LICENSE_KEY");
         // curl only ignores the user's startup file when -q is its first argument.
         cmd.arg("-q");
         #[cfg(windows)]
